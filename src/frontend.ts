@@ -334,6 +334,73 @@ const STYLE_CSS = `
   color: rgba(242, 213, 155, 0.85) !important;
 }
 
+/* Custom OOC Templates */
+#sd_overlay .sd-custom-head {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+}
+#sd_overlay .sd-add-toggle {
+  padding: 4px 10px !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(229, 192, 123, 0.42) !important;
+  background: rgba(229, 192, 123, 0.12) !important;
+  color: #f2d59b !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+}
+#sd_overlay .sd-new-form {
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(229, 192, 123, 0.28) !important;
+  border-radius: 14px !important;
+  padding: 11px !important;
+  display: none !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+}
+#sd_overlay .sd-new-form.open { display: flex !important; }
+#sd_overlay .sd-new-row {
+  display: flex !important;
+  gap: 6px !important;
+}
+#sd_overlay .sd-icon-inp {
+  width: 48px !important;
+  text-align: center !important;
+  flex: none !important;
+}
+#sd_overlay .sd-dial.is-custom {
+  position: relative !important;
+  padding-right: 26px !important;
+}
+#sd_overlay .sd-dial-del {
+  position: absolute !important;
+  top: 6px !important;
+  right: 6px !important;
+  width: 20px !important;
+  height: 20px !important;
+  border-radius: 999px !important;
+  border: 0 !important;
+  background: rgba(255, 255, 255, 0.07) !important;
+  color: rgba(255, 255, 255, 0.55) !important;
+  font-size: 12px !important;
+  line-height: 1 !important;
+  display: grid !important;
+  place-items: center !important;
+  cursor: pointer !important;
+}
+#sd_overlay .sd-dial-del:hover {
+  background: rgba(244, 114, 182, 0.25) !important;
+  color: #fbcfe8 !important;
+}
+#sd_overlay .sd-dial.is-custom .sd-dial-desc {
+  display: -webkit-box !important;
+  -webkit-line-clamp: 2 !important;
+  -webkit-box-orient: vertical !important;
+  overflow: hidden !important;
+}
+
 #sd_overlay .sd-field {
   display: flex !important;
   flex-direction: column !important;
@@ -512,6 +579,7 @@ export function setup(ctx: any) {
     activeDials: [] as string[],
     whisper: '',
     sticky: false,
+    customDials: [] as Array<{ id: string; icon: string; label: string; instruction: string }>,
     antiSlop: {
       enabled: false,
       level: 'light' as 'light' | 'strict' | 'custom',
@@ -521,6 +589,7 @@ export function setup(ctx: any) {
   let preview = '';
   let activePane: 'dials' | 'antislop' = 'dials';
   let isOpen = false;
+  let showNewForm = false;
   let whisperTimer: ReturnType<typeof setTimeout> | null = null;
 
   const unsubBackend = ctx.onBackendMessage((msg: any) => {
@@ -668,6 +737,25 @@ export function setup(ctx: any) {
           </div>
 
           <div class="sd-field">
+            <div class="sd-custom-head">
+              <span class="sd-label">My Templates</span>
+              <button type="button" class="sd-add-toggle" id="sd_new_toggle" data-act="toggleNewForm">+ New</button>
+            </div>
+            <div class="sd-new-form" id="sd_new_form">
+              <div class="sd-new-row">
+                <input type="text" class="sd-input sd-icon-inp" id="sd_new_icon" maxlength="4" value="✨" aria-label="Icon" />
+                <input type="text" class="sd-input" id="sd_new_label" maxlength="32" placeholder="Label (e.g. No Time-Skip)" />
+              </div>
+              <input type="text" class="sd-input" id="sd_new_inst" maxlength="320" placeholder="Hidden OOC instruction to inject…" />
+              <div class="sd-row">
+                <button type="button" class="sd-mode-btn on" data-act="saveCustomDial">Save Template</button>
+                <button type="button" class="sd-clear" data-act="toggleNewForm">Cancel</button>
+              </div>
+            </div>
+            <div class="sd-grid" id="sd_custom_grid"></div>
+          </div>
+
+          <div class="sd-field">
             <span class="sd-label">Optional Secret Whisper</span>
             <input type="text" class="sd-input" id="sd_whisper" maxlength="280" placeholder="e.g. Notice the rain outside, don't let them leave yet…" />
           </div>
@@ -724,6 +812,12 @@ export function setup(ctx: any) {
   const pillToggleBtn = overlay.querySelector('#sd_pill_toggle') as HTMLButtonElement;
   const dialsBadgeEl = overlay.querySelector('#sd_dials_badge') as HTMLElement;
   const slopBadgeEl = overlay.querySelector('#sd_slop_badge') as HTMLElement;
+  const newToggleBtn = overlay.querySelector('#sd_new_toggle') as HTMLButtonElement;
+  const newFormEl = overlay.querySelector('#sd_new_form') as HTMLElement;
+  const newIconEl = overlay.querySelector('#sd_new_icon') as HTMLInputElement;
+  const newLabelEl = overlay.querySelector('#sd_new_label') as HTMLInputElement;
+  const newInstEl = overlay.querySelector('#sd_new_inst') as HTMLInputElement;
+  const customGridEl = overlay.querySelector('#sd_custom_grid') as HTMLElement;
   const whisperEl = overlay.querySelector('#sd_whisper') as HTMLInputElement;
   const clearBtnEl = overlay.querySelector('#sd_clear_btn') as HTMLButtonElement;
   const slopSwitchEl = overlay.querySelector('#sd_slop_switch') as HTMLButtonElement;
@@ -783,6 +877,21 @@ export function setup(ctx: any) {
     const n = armedCount();
     dialsBadgeEl.style.display = n > 0 ? 'inline-block' : 'none';
     dialsBadgeEl.textContent = String(n);
+
+    newFormEl.classList.toggle('open', showNewForm);
+    newToggleBtn.textContent = showNewForm ? 'Close' : '+ New';
+
+    const customs = Array.isArray(state.customDials) ? state.customDials : [];
+    customGridEl.style.display = customs.length ? 'grid' : 'none';
+    customGridEl.innerHTML = customs
+      .map((d) => `
+        <div class="sd-dial is-custom${state.activeDials.includes(d.id) ? ' on' : ''}" role="button" tabindex="0" data-dial="${esc(d.id)}">
+          <button type="button" class="sd-dial-del" data-del-custom="${esc(d.id)}" title="Delete template">×</button>
+          <span class="sd-dial-top"><span>${esc(d.icon || '✨')}</span><span>${esc(d.label)}</span></span>
+          <span class="sd-dial-desc">${esc(d.instruction)}</span>
+        </div>
+      `)
+      .join('');
 
     overlay.querySelectorAll('[data-dial]').forEach((b) => {
       const id = (b as HTMLElement).dataset.dial!;
@@ -908,6 +1017,18 @@ export function setup(ctx: any) {
       return;
     }
 
+    const delCustomBtn = target?.closest?.('[data-del-custom]') as HTMLElement | null;
+    if (delCustomBtn) {
+      e.stopPropagation();
+      const id = delCustomBtn.dataset.delCustom!;
+      void rpc('sd_del_custom_dial', { id }).then((res) => {
+        if (res?.state) state = res.state;
+        preview = res?.preview || '';
+        syncAll();
+      });
+      return;
+    }
+
     const dialBtn = target?.closest?.('[data-dial]') as HTMLElement | null;
     if (dialBtn) {
       const id = dialBtn.dataset.dial!;
@@ -957,6 +1078,24 @@ export function setup(ctx: any) {
 
     if (act === 'close') {
       closeSheet();
+    } else if (act === 'toggleNewForm') {
+      showNewForm = !showNewForm;
+      syncDialsUI();
+      if (showNewForm) newLabelEl.focus();
+    } else if (act === 'saveCustomDial') {
+      const icon = newIconEl.value.trim() || '✨';
+      const label = newLabelEl.value.trim();
+      const instruction = newInstEl.value.trim();
+      if (!label || !instruction) return;
+      void rpc('sd_add_custom_dial', { icon, label, instruction }).then((res) => {
+        if (res?.state) state = res.state;
+        preview = res?.preview || '';
+        newIconEl.value = '✨';
+        newLabelEl.value = '';
+        newInstEl.value = '';
+        showNewForm = false;
+        syncAll();
+      });
     } else if (act === 'togglePill') {
       pillHidden = !pillHidden;
       pill.hidden = pillHidden;
@@ -1025,4 +1164,4 @@ export function setup(ctx: any) {
     overlay.remove();
     styleEl.remove();
   };
-  }
+      }
