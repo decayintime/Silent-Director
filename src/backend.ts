@@ -65,11 +65,19 @@ interface AntiSlopConfig {
   customBans: string[];
 }
 
+interface CustomDial {
+  id: string;
+  icon: string;
+  label: string;
+  instruction: string;
+}
+
 interface DirectorState {
   activeDials: string[];
   whisper: string;
   sticky: boolean;
   antiSlop: AntiSlopConfig;
+  customDials: CustomDial[];
   loadedStorage: boolean;
 }
 
@@ -94,6 +102,7 @@ function getStateSync(userId?: string): DirectorState {
       whisper: '',
       sticky: false,
       antiSlop: { ...DEFAULT_ANTISLOP, customBans: [] },
+      customDials: [],
       loadedStorage: false,
     };
     userStates.set(k, st);
@@ -107,17 +116,34 @@ async function ensureState(userId?: string): Promise<DirectorState> {
 
   const uOpt = userId ? { userId } : {};
   try {
-    const saved = await spindle.userStorage.getJson('antislop.json', { fallback: null, ...uOpt });
-    if (saved && typeof saved === 'object') {
+    const [savedSlop, savedDials] = await Promise.all([
+      spindle.userStorage.getJson('antislop.json', { fallback: null, ...uOpt }).catch(() => null),
+      spindle.userStorage.getJson('custom_dials.json', { fallback: [], ...uOpt }).catch(() => []),
+    ]);
+
+    if (savedSlop && typeof savedSlop === 'object') {
       const level: AntiSlopLevel =
-        saved.level === 'strict' || saved.level === 'custom' ? saved.level : 'light';
+        savedSlop.level === 'strict' || savedSlop.level === 'custom' ? savedSlop.level : 'light';
       st.antiSlop = {
-        enabled: Boolean(saved.enabled),
+        enabled: Boolean(savedSlop.enabled),
         level,
-        customBans: Array.isArray(saved.customBans)
-          ? saved.customBans.map((x: unknown) => String(x || '').trim()).filter(Boolean).slice(0, 60)
+        customBans: Array.isArray(savedSlop.customBans)
+          ? savedSlop.customBans.map((x: unknown) => String(x || '').trim()).filter(Boolean).slice(0, 60)
           : [],
       };
+    }
+
+    if (Array.isArray(savedDials)) {
+      st.customDials = savedDials
+        .filter((d: any) => d && typeof d.id === 'string' && typeof d.label === 'string' && typeof d.instruction === 'string')
+        .map((d: any) => ({
+          id: String(d.id),
+          icon: String(d.icon || '✨').slice(0, 4),
+          label: String(d.label).trim().slice(0, 32),
+          instruction: String(d.instruction).trim().slice(0, 320),
+        }))
+        .filter((d: CustomDial) => d.label && d.instruction)
+        .slice(0, 24);
     }
   } catch {
     // Ignore storage read errors on first run
@@ -131,10 +157,15 @@ async function persistAntiSlop(antiSlop: AntiSlopConfig, userId?: string) {
   await spindle.userStorage.setJson('antislop.json', antiSlop, { ...uOpt }).catch(() => {});
 }
 
+async function persistCustomDials(customDials: CustomDial[], userId?: string) {
+  const uOpt = userId ? { userId } : {};
+  await spindle.userStorage.setJson('custom_dials.json', customDials, { ...uOpt }).catch(() => {});
+}
+
 function buildDialsBlock(st: DirectorState): string {
   const lines: string[] = [];
   for (const id of st.activeDials) {
-    const def = DIAL_MAP.get(id);
+    const def = DIAL_MAP.get(id) || st.customDials.find((d) => d.id === id);
     if (def) lines.push(`- ${def.instruction}`);
   }
   const cleanWhisper = String(st.whisper || '').trim();
@@ -188,6 +219,7 @@ function serializeState(st: DirectorState) {
     activeDials: [...st.activeDials],
     whisper: st.whisper,
     sticky: st.sticky,
+    customDials: st.customDials.map((d) => ({ ...d })),
     antiSlop: {
       enabled: st.antiSlop.enabled,
       level: st.antiSlop.level,
@@ -270,8 +302,9 @@ spindle.onFrontendMessage(async (payload: any, userId?: string, frontendSessionI
 
       case 'sd_set_dials': {
         if (Array.isArray(payload.activeDials)) {
+          const customIds = new Set(st.customDials.map((d) => d.id));
           st.activeDials = [
-            ...new Set(payload.activeDials.map(String).filter((id: string) => DIAL_MAP.has(id))),
+            ...new Set(payload.activeDials.map(String).filter((id: string) => DIAL_MAP.has(id) || customIds.has(id))),
           ];
         }
         if (typeof payload.whisper === 'string') {
@@ -280,6 +313,34 @@ spindle.onFrontendMessage(async (payload: any, userId?: string, frontendSessionI
         if (typeof payload.sticky === 'boolean') {
           st.sticky = payload.sticky;
         }
+        ok({ state: serializeState(st), preview: buildFullDirective(st).text });
+        break;
+      }
+
+      case 'sd_add_custom_dial': {
+        const label = String(payload.label || '').trim().slice(0, 32);
+        const instruction = String(payload.instruction || '').trim().slice(0, 320);
+        const icon = String(payload.icon || '✨').trim().slice(0, 4) || '✨';
+        if (!label || !instruction) {
+          throw new Error('Both a template name and OOC instruction are required.');
+        }
+        const newDial: CustomDial = {
+          id: `cd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          icon,
+          label,
+          instruction,
+        };
+        st.customDials = [...st.customDials, newDial].slice(0, 24);
+        await persistCustomDials(st.customDials, userId);
+        ok({ state: serializeState(st), preview: buildFullDirective(st).text });
+        break;
+      }
+
+      case 'sd_del_custom_dial': {
+        const id = String(payload.id || '');
+        st.customDials = st.customDials.filter((d) => d.id !== id);
+        st.activeDials = st.activeDials.filter((x) => x !== id);
+        await persistCustomDials(st.customDials, userId);
         ok({ state: serializeState(st), preview: buildFullDirective(st).text });
         break;
       }
