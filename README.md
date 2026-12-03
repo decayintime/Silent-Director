@@ -51,7 +51,7 @@ Lives in its own tab right inside the sheet and **stays active across every repl
 1. Open **Settings → Extensions** in Lumiverse.
 2. Click **Install from URL** and paste:
    ```text
-   https://github.com/decayintime/SilentDirector-Lumiverse
+   https://github.com/decayintime/Silent-Director.git
    ```
 3. Approve the `interceptor` permission.
 4. Tap the **Sliders** icon in your Chat Composer bar (or arrange its position via **Customize composer**).
