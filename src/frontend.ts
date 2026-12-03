@@ -1,14 +1,16 @@
 /**
  * Silent Director + Anti-Slop Shield — Lumiverse Spindle Frontend
  *
- * - Compact draggable 26px mini-pill showing armed dials + Anti-Slop Shield badge
+ * - Lives directly in the Chat Composer bar via `ctx.ui.registerInputBarAction`
+ *   (no sidebar Drawer Tab clutter!)
+ * - Optional compact 26px floating mini-pill (toggleable right inside the sheet)
  * - Zero-blink glassmorphic bottom sheet with two smooth tabs:
  *     1. Dials (6 one-tap pacing/tone switches + Secret Whisper + Auto-Reset / Sticky)
  *     2. Anti-Slop (persistent Light / Strict / Custom Shield + custom banned words)
  */
 
 const SLIDERS_ICON_SVG =
-  '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
   '<line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="currentColor"/>' +
   '<line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="currentColor"/>' +
   '<line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2" fill="currentColor"/>' +
@@ -188,6 +190,28 @@ const STYLE_CSS = `
   font-weight: 800 !important;
   letter-spacing: -0.02em !important;
   color: #fff !important;
+}
+#sd_overlay .sd-top-right {
+  display: flex !important;
+  align-items: center !important;
+  gap: 7px !important;
+}
+#sd_overlay .sd-pill-toggle {
+  height: 28px !important;
+  padding: 0 10px !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  color: rgba(255, 255, 255, 0.72) !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease !important;
+}
+#sd_overlay .sd-pill-toggle.on {
+  border-color: rgba(229, 192, 123, 0.5) !important;
+  background: rgba(229, 192, 123, 0.14) !important;
+  color: #f2d59b !important;
 }
 #sd_overlay .sd-close {
   width: 32px !important;
@@ -472,7 +496,7 @@ const esc = (s: unknown) =>
   String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] || c));
 
 const POS_KEY = 'sd_pill_pos_v1';
-const HIDE_KEY = 'sd_pill_hidden_v1';
+const HIDE_KEY = 'sd_pill_hidden_v2';
 
 export function setup(ctx: any) {
   document.getElementById('sd_styles')?.remove();
@@ -530,14 +554,31 @@ export function setup(ctx: any) {
     });
   }
 
-  // ---------- Floating Draggable Mini-Pill ----------
+  // ---------- Register Native Composer / Input Bar Action (Zero Drawer Tabs!) ----------
+  let composerAction: any = null;
+  let unsubActionClick: (() => void) | null = null;
+  if (typeof ctx.ui?.registerInputBarAction === 'function') {
+    composerAction = ctx.ui.registerInputBarAction({
+      id: 'silent_director',
+      label: 'Silent Director',
+      iconSvg: SLIDERS_ICON_SVG,
+      enabled: true,
+    });
+    const unsub = composerAction.onClick?.(() => openSheet());
+    if (typeof unsub === 'function') unsubActionClick = unsub;
+  }
+
+  // ---------- Optional Floating Mini-Pill (Default hidden since it's in the Composer!) ----------
   document.getElementById('sd_pill')?.remove();
   const pill = document.createElement('button');
   pill.id = 'sd_pill';
   pill.type = 'button';
   pill.title = 'Open Silent Director';
-  let pillHidden = false;
-  try { pillHidden = localStorage.getItem(HIDE_KEY) === '1'; } catch {}
+  let pillHidden = true; // default off so screen stays clean; toggleable from sheet header
+  try {
+    const saved = localStorage.getItem(HIDE_KEY);
+    if (saved === '0') pillHidden = false;
+  } catch {}
   pill.hidden = pillHidden;
   document.body.appendChild(pill);
 
@@ -596,7 +637,10 @@ export function setup(ctx: any) {
           <i class="sd-brand-dot"></i>
           <h2>Silent Director</h2>
         </div>
-        <button type="button" class="sd-close" data-act="close" title="Close">${CLOSE_SVG}</button>
+        <div class="sd-top-right">
+          <button type="button" class="sd-pill-toggle" id="sd_pill_toggle" data-act="togglePill" title="Toggle Floating Pill">Pill: Off</button>
+          <button type="button" class="sd-close" data-act="close" title="Close">${CLOSE_SVG}</button>
+        </div>
       </div>
 
       <div class="sd-tabs">
@@ -677,6 +721,7 @@ export function setup(ctx: any) {
   `;
   document.body.appendChild(overlay);
 
+  const pillToggleBtn = overlay.querySelector('#sd_pill_toggle') as HTMLButtonElement;
   const dialsBadgeEl = overlay.querySelector('#sd_dials_badge') as HTMLElement;
   const slopBadgeEl = overlay.querySelector('#sd_slop_badge') as HTMLElement;
   const whisperEl = overlay.querySelector('#sd_whisper') as HTMLInputElement;
@@ -696,74 +741,26 @@ export function setup(ctx: any) {
   };
   window.addEventListener('keydown', onKeyDown);
 
-  // ---------- Companion Drawer Tab ----------
-  const tab = ctx.ui.registerDrawerTab({
-    id: 'silent_director',
-    title: 'Silent Director',
-    shortName: 'Director',
-    headerTitle: 'Silent Director',
-    description: '1-tap silent pacing & tone dials + persistent Anti-Slop Shield',
-    keywords: ['director', 'pacing', 'tone', 'silent', 'antislop', 'slop', 'cliche'],
-    iconSvg: SLIDERS_ICON_SVG,
-  });
-
-  function renderDrawerTab() {
-    const slopStatus = state.antiSlop.enabled
-      ? `ON (${state.antiSlop.level}${state.antiSlop.customBans.length ? ` · ${state.antiSlop.customBans.length} bans` : ''})`
-      : 'OFF';
-    tab.root.innerHTML = `
-      <div style="padding:16px;display:flex;flex-direction:column;gap:12px;font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif;">
-        <div style="font-size:15px;font-weight:800;">Silent Director</div>
-        <p style="margin:0;opacity:0.75;font-size:13px;line-height:1.45;">
-          Toggle 1-turn pacing & tone switches before hitting send, plus a persistent Anti-Slop Shield to ban AI clichés.
-        </p>
-        <div style="padding:10px 12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);font-size:12px;display:flex;justify-content:space-between;align-items:center;">
-          <span style="opacity:0.75;">Anti-Slop Shield</span>
-          <b style="color:${state.antiSlop.enabled ? '#f9a8d4' : 'inherit'};">${esc(slopStatus)}</b>
-        </div>
-        <button type="button" data-tab-act="openDials" style="padding:11px 16px;border-radius:999px;border:0;font-weight:800;font-size:13px;cursor:pointer;background:linear-gradient(135deg,#e5c07b,#f472b6);color:#0f0f15;">
-          Open Director Dials
-        </button>
-        <button type="button" data-tab-act="openSlop" style="padding:10px 14px;border-radius:999px;border:1px solid rgba(244,114,182,0.4);background:rgba(244,114,182,0.12);color:#fbcfe8;font-weight:700;font-size:12.5px;cursor:pointer;">
-          🛡️ Configure Anti-Slop Shield
-        </button>
-        <button type="button" data-tab-act="togglePill" style="padding:10px 14px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:transparent;color:inherit;font-weight:600;font-size:12.5px;cursor:pointer;">
-          ${pillHidden ? 'Show Floating Pill' : 'Hide Floating Pill'}
-        </button>
-      </div>
-    `;
-  }
-
-  tab.root.addEventListener('click', (e: MouseEvent) => {
-    const btn = (e.target as HTMLElement)?.closest?.('[data-tab-act]') as HTMLElement | null;
-    if (!btn) return;
-    const act = btn.dataset.tabAct;
-    if (act === 'openDials') {
-      activePane = 'dials';
-      openSheet();
-    } else if (act === 'openSlop') {
-      activePane = 'antislop';
-      openSheet();
-    } else if (act === 'togglePill') {
-      pillHidden = !pillHidden;
-      pill.hidden = pillHidden;
-      try { localStorage.setItem(HIDE_KEY, pillHidden ? '1' : '0'); } catch {}
-      if (!pillHidden) placePill();
-      renderDrawerTab();
-    }
-  });
-
   function armedCount(): number {
     return state.activeDials.length + (state.whisper.trim() ? 1 : 0);
   }
 
-  function syncPill() {
+  function syncPillAndComposer() {
     const n = armedCount();
     const shieldOn = state.antiSlop.enabled;
     pill.classList.toggle('armed', n > 0);
     pill.classList.toggle('shield-only', n === 0 && shieldOn);
 
-    tab.setBadge?.(n > 0 ? String(n) : shieldOn ? '🛡' : null);
+    // Update Composer action tooltip/label dynamically so you can see status at a glance
+    if (composerAction?.setLabel) {
+      const parts: string[] = [];
+      if (n > 0) parts.push(`${n} ${state.sticky ? 'locked' : 'armed'}`);
+      if (shieldOn) parts.push('Anti-Slop ON');
+      composerAction.setLabel(parts.length ? `Silent Director (${parts.join(' · ')})` : 'Silent Director');
+    }
+
+    pillToggleBtn.textContent = pillHidden ? 'Pill: Off' : 'Pill: On';
+    pillToggleBtn.classList.toggle('on', !pillHidden);
 
     const shieldHtml = shieldOn ? `<span class="sd-shield-tag" title="Anti-Slop Active">${SHIELD_MINI_SVG}</span>` : '';
     if (n > 0) {
@@ -771,7 +768,7 @@ export function setup(ctx: any) {
     } else {
       pill.innerHTML = `<i class="sd-dot"></i><span>Director</span>${shieldHtml}`;
     }
-    placePill();
+    if (!pillHidden) placePill();
   }
 
   function syncPaneUI() {
@@ -843,17 +840,16 @@ export function setup(ctx: any) {
   }
 
   function syncAll() {
-    syncPill();
+    syncPillAndComposer();
     syncPaneUI();
     syncDialsUI();
     syncAntiSlopUI();
     syncPreviewUI();
-    renderDrawerTab();
   }
 
   async function pushDials(patch: Partial<{ activeDials: string[]; whisper: string; sticky: boolean }>) {
     state = { ...state, ...patch };
-    syncPill();
+    syncPillAndComposer();
     syncDialsUI();
     try {
       const res = await rpc('sd_set_dials', {
@@ -871,7 +867,7 @@ export function setup(ctx: any) {
 
   async function pushAntiSlop(patch: Partial<typeof state.antiSlop>) {
     state.antiSlop = { ...state.antiSlop, ...patch };
-    syncPill();
+    syncPillAndComposer();
     syncAntiSlopUI();
     try {
       const res = await rpc('sd_set_antislop', { antiSlop: state.antiSlop });
@@ -961,6 +957,11 @@ export function setup(ctx: any) {
 
     if (act === 'close') {
       closeSheet();
+    } else if (act === 'togglePill') {
+      pillHidden = !pillHidden;
+      pill.hidden = pillHidden;
+      try { localStorage.setItem(HIDE_KEY, pillHidden ? '1' : '0'); } catch {}
+      syncPillAndComposer();
     } else if (act === 'clear') {
       void rpc('sd_clear_dials').then((res) => {
         if (res?.state) state = res.state;
@@ -993,7 +994,7 @@ export function setup(ctx: any) {
 
   whisperEl.addEventListener('input', () => {
     state.whisper = whisperEl.value;
-    syncPill();
+    syncPillAndComposer();
     clearBtnEl.disabled = armedCount() === 0;
     if (whisperTimer) clearTimeout(whisperTimer);
     whisperTimer = setTimeout(() => {
@@ -1016,11 +1017,12 @@ export function setup(ctx: any) {
     window.removeEventListener('resize', onResize);
     window.removeEventListener('keydown', onKeyDown);
     unsubBackend?.();
+    unsubActionClick?.();
+    composerAction?.destroy?.();
     for (const [, entry] of pending) entry.reject(new Error('Extension unloaded'));
     pending.clear();
     pill.remove();
     overlay.remove();
     styleEl.remove();
-    tab.destroy?.();
   };
-    }
+  }
