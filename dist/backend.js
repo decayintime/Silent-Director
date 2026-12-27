@@ -1,8 +1,28 @@
-
 /**
- * Silent Director v1.2.3 — Lumiverse Spindle Backend (dist/backend.js)
+ * Silent Director v1.2.5 — Lumiverse Spindle Backend (dist/backend.js)
  *
- * New in v1.2.3:
+ * New in v1.2.5:
+ * - Extracts speaker names directly from custom XML/HTML dialogue tags BEFORE stripping tags
+ *   (e.g. `<eidos_dialogue speaker="Johnny MacTavish" ...>`, `<dialogue char="Reina">`, `<msg from="Marco">`,
+ *   `<speech sender="Dante">`, `<npc_line name="Taro">`), while skipping form/meta/media HTML tags.
+ * - Strips `<think>`, `<thinking>`, `<reasoning>`, `<analysis>`, `<ooc>`, `<infoboard>`, `<status>`, `<clock>`,
+ *   `<weather>` blocks before scanning so reasoning/HUD text never leaks into NPC List.
+ * - Detects movement/action-beat paragraphs adjacent to dialogue quotes (no "said" / "muttered" needed!),
+ *   e.g. `Changbin sat up so fast...` / `Han had both hands in his hair.` -> quote.
+ * - Supports Korean/Japanese honorific vocatives inside quotes (`Chan-ah`, `Minho-hyung`, `Sora-san`).
+ * - Expands stopwords (numbers, colors, ambient/body/HUD nouns) to keep false positives near zero.
+ *
+ * Previous v1.2.4:
+ * - Much stronger Auto-Read NPC scanner (0 extra API calls):
+ *   - Strips HTML/SVG/markdown & reads stylized speaker headers (`— Kyle Garrick —`, `**Johnny MacTavish:**`,
+ *     HTML `<div>`/`<span>` headers, waveform dividers, `[Soap]`).
+ *   - Supports multi-word names (`Kyle Garrick`), Scottish/Irish/prefix surnames (`MacTavish`, `McBride`, `O'Connor`).
+ *   - Reads direct address inside quotes (`"Shut it, Soap."`), general possessives (`Johnny's line of sight`),
+ *     and `msg.name` on message DTOs.
+ *   - Merges standalone first/last names (`Johnny`) into full names (`Johnny MacTavish`).
+ *   - Tracks `charsCount` in `scanStatus` for clear diagnostics.
+ *
+ * Previous v1.2.3:
  * 1. Editable NPC List backend support (`sd_edit_cast`, `sd_rescan_npcs`, `sd_restore_one_dismissed`):
  *    - Edit any scanned (AUTO) or pinned (PINNED) NPC's name, relationship/vibe, and status.
  *    - Editing an AUTO entry promotes it to PINNED (`statusLocked: true`) so Auto-Read never overwrites your fix.
@@ -16,7 +36,7 @@
  * Operator-scoped safe: isolates state per `userId` and replies with `frontendSessionId`.
  */
 
-const BACKEND_VERSION = '1.2.3';
+const BACKEND_VERSION = '1.2.5';
 
 const DIALS = [
   // Living-World Dials (4)
@@ -159,6 +179,30 @@ const EXCLUDED_STOPWORDS = new Set([
   'english','british','american','scottish','irish','welsh','russian','japanese','korean','chinese','indonesian','javanese','spanish','french','german','italian','london','tokyo','jakarta','paris','new','york','chicago','manchester','moscow','seoul',
   'outside','inside','downstairs','upstairs','beside','behind','across','around','through','without','between','against','towards','toward','almost','already','enough','actually','finally','suddenly','slowly','quietly','softly','barely','nearly','instead','anyway','either','neither','whether','because','though','although','until','unless','since',
   'quickly','gently','heavily','lightly','firmly','hardly','merely','simply','easily','clearly','eventually','immediately','right','left','wait','look','listen','stop','stay','come','take','give','make','keep','hold','let','put','run','walk','turn','move','pull','push','grab','drop','pick','check','feel','felt','knew','know','mean','need','want','like','true','sure','home','work','sleep','wake','half','part','rest','whole','deep','fast','slow','easy','full','open','shut','done','gone','lost','free','safe','calm','busy','lazy','crazy','weird','funny','angry','happy','tired','awake','alone','ready','wrong','bye',
+  'honestly','seriously','actually','literally','obviously','definitely','especially','apparently','unfortunately','thankfully','basically','technically','imagine','remember','forget','ignore','trust','relax','breathe','careful','whatever','whoever','meanwhile','darling','babe','sweetheart','honey','dear','angel','princess','idiot','moron','bastard','asshole','jerk','fucker','loser','coward','dude','bro','pal','buddy','mama','papa','lad','lass','lassie','fella','chap','bloke','custody','supply','security','hq','base','team','squad','unit','house','chapter','scene','note','narration','summary','memory','context','location','date','weather','mood','status','attire','outfit','thought','thoughts','relationship','pov','internal','monologue','reply','message','alert','notification','voicemail','email','update','report','warning','reminder','errand','frame','perimeter','vault','leave','pint','alright','yep','cool','sweet','fair','real','welcome','aye','nay','ye','oi','oy','oye','uh','um','hmm','huh','oh','ah','gettin','getting','fuckin','fucking','bullshit','arse','cunt','twat','piss','dick','nothing','something','anything','everything','line','sight','morning','evening','night',
+  'four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety','hundred','thousand','million','fourth','fifth','sixth','seventh','eighth','ninth','tenth',
+  'white','black','red','blue','green','grey','gray','pale','yellow','pink','purple','orange','brown','silver','gold','golden','blonde','blond','crimson','scarlet','violet','indigo','bright','dim','neon','transparent','clear',
+  'silence','shadow','shadows','breeze','music','traffic','fire','smoke','steam','frost','fog','mist','dust','metal','wood','steel','stone','thunder','lightning','sunlight','moonlight','warmth','chill','heat','smell','scent','sound','sounds','noise','footsteps','echo','echoes','tension','dread','panic','relief','guilt','anger','rage','grief','pride','shame','confusion','laughter','chuckle','breathing','heartbeat','pulse','blood','sweat','tears','tear','shiver','tremble','weight','moment','moments','second','seconds','minute','minutes','hour','hours','days','week','weeks','month','months','year','years','clock','doors','gate','lock','latch','windows','blinds','walls','corner','cushion','cushions','pillows','blanket','blankets','sheet','sheets','mattress','fridge','stove','oven','kettle','remote','camera','engine','tires','headlights','siren','sirens','bell','alarm','buzzer','delivery','bodies','body','skin','muscle','muscles','gaze','stare','brow','brows','eyebrow','eyebrows','mouth','lips','tongue','teeth','jaw','cheek','cheeks','neck','throat','shoulders','chest','ribs','stomach','waist','hip','hips','thigh','thighs','knee','knees','ankle','ankles','foot','feet','sock','socks','shoe','shoes','boot','boots','sleeve','sleeves','coat','hoodie','sweater','pants','jeans','skirt','dress','mask','hat','cap','glove','gloves','finger','fingers','thumb','thumbs','palm','palms','fist','fists','wrist','wrists','elbow','elbows','spine','brain','feeling','feelings','words','word','sentence','tone','scowl','glare','sigh','groan','whisper','murmur','chatter','rumble','click','knock','bang','thud','crash','rustle','patter','drizzle','downpour','splash','drip','cloud','clouds','horizon','city','town','balcony','patio','garden','yard','grass','tree','trees','leaf','leaves','branch','branches','flower','flowers','bird','birds','dog','dogs','cat','cats','cow','horse','cars','truck','plane','boat','ship','helicopter','lift','bench','lamp','lamps','candle','candles','flame','flames','spark','sparks','dirt','mud','sand','rock','rocks','wave','waves','tide','ocean','sea','lake','river','creek','pool','tub','sink','faucet','laptop','keyboard','tablet','radio','headset','headphones','earbuds','bags','box','boxes','paper','papers','file','files','folder','book','books','pen','pens','pencil','card','cards','coin','coins','bill','bills','money','cash','wallet','purse','strap','belt','zipper','button','buttons','mirror','lens','ribbon','string','rope','chain','tape','paint','ink','chalk','oil','grease','salt','sugar','spice','honey','garlic','chicken','rice','noodles','bread','cheese','butter','milk','whiskey','vodka','gin','rum','soda','juice','soup','cake','pie','pizza','pasta','steak','egg','eggs','meat','fish','fruit','berry','apple','lemon','lime','dinner','lunch','breakfast','snack','meal','drink','drinks','shot','sip','bite','step','steps','television','title','edit','lyric','lyrics','afternoon','overcast','cloudy','sunny','rainy','snowy','windy','humid','foggy','according','otherwise','however','therefore','besides','during','within','others','several','baby','doc','one','two','three',
+]);
+
+const HTML_SKIP_NAME_TAGS = new Set([
+  'input','select','textarea','button','meta','link','a','img','script','style','svg',
+  'iframe','param','form','map','object','embed','source','track','video','audio','canvas',
+]);
+const HTML_GENERIC_TAGS = new Set([
+  'div','span','p','h1','h2','h3','h4','h5','h6','section','article','header','footer',
+  'ul','ol','li','table','tr','td','th','br','hr','b','i','em','strong','u','s','small','sub','sup',
+]);
+const META_STRIP_RE = /<(script|style|svg|think|thinking|reasoning|analysis|scratchpad|ooc|infoboard|status_block|status|tracker|memory_block|summary_block|weather|clock|hud)\b[^>]*>[\s\S]*?<\/\1>/gi;
+const ACTION_BEAT_VERB_RE = /^(?:had|was|were|sat|stood|ran|fell|felt|held|kept|left|lost|made|met|put|read|said|saw|set|shot|shut|sank|slid|stole|struck|swore|swept|swung|took|taught|threw|told|wept|woke|wore|won|wrote|bit|blew|broke|brought|built|burst|caught|chose|clung|came|crept|cut|dealt|dug|drew|drank|drove|ate|fought|found|fled|flung|flew|froze|gave|got|went|grew|hung|heard|hid|hit|hurt|knelt|knew|laid|led|lent|lit|paid|rode|rang|rose|shook|shone|slept|spoke|spent|spat|split|spread|sprang|stung|stank|strode|swam|tore|thought|understood|wound|let|began|bent|cast|cost|fed|meant|sent|shrank|slit|sped|sweated|wove|wrung|didn't|wasn't|couldn't|wouldn't|shouldn't|hasn't|hadn't|isn't|aren't|doesn't|don't|won't|can't|[a-z]{3,16}ed)\b/;
+
+
+const NAME_PART_SRC = "(?:(?:Mac|Mc|O['’]|De|La|Van|Di)[A-Z][a-z]{1,14}|[A-Z][a-z]{2,14})";
+const FULL_NAME_SRC = `${NAME_PART_SRC}(?:\\s+${NAME_PART_SRC})?`;
+const NAME_PART_FULL_RE = new RegExp(`^${NAME_PART_SRC}$`);
+
+const NON_POSS_FOLLOWERS = new Set([
+  'a','an','the','not','been','got','going','gonna','gotta','just','already','still','never','always','all','too','so','very','quite','pretty','really','actually','only','even','also','now','here','there','back','out','off','up','down','in','on','at','to','for','from','with','about','over','under','fine','good','bad','dead','alive','gone','done','safe','busy','tired','awake','asleep','sure','right','wrong','okay','ready','late','early','cold','warm','hot','mad','angry','happy','sad','glad','sorry','crazy','weird','funny','quiet','loud','alone','better','worse','more','less','one','two','no','yes','my','your','his','her','its','our','their','this','that','these','those','what','who','why','how','where','when','which','like','probably','maybe','definitely','obviously','clearly','nearly','almost','barely','hardly','being','having','doing','making','taking','getting','coming','looking','sitting','standing','trying','waiting','leaving','talking','calling','texting','smiling','laughing','grinning','frowning','staring','watching','holding','turning','leaning','walking','running','pulling','pushing','checking','reading','sleeping',
 ]);
 
 const userStates = new Map();
@@ -334,6 +378,7 @@ function getTracker(st, chatKey) {
       lastScanAt: 0,
       lastScanMsgCount: 0,
       lastScanFound: 0,
+      lastScanChars: 0,
       // RAM-only shallow snapshot of recent chat texts + excluded names for manual `Rescan`
       cachedTexts: [],
       cachedExcluded: [],
@@ -611,6 +656,54 @@ function collectExcludedNames(messages, context) {
   return excluded;
 }
 
+function stripMetaBlocks(raw) {
+  let s = String(raw || '');
+  s = s.replace(META_STRIP_RE, '\n');
+  s = s.replace(/<!--[\s\S]*?-->/g, ' ');
+  return s;
+}
+
+function cleanAttrSpeaker(val) {
+  return String(val || '')
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripToScanLines(noMetaRaw) {
+  let s = String(noMetaRaw || '');
+  // Convert HTML block tags AND custom dialogue/msg tags into newlines so action beats & quotes separate cleanly
+  s = s.replace(/<br\s*\/?>/gi, '\n');
+  s = s.replace(
+    /<\/?(?:div|p|h[1-6]|li|tr|section|article|header|footer|blockquote|hr|[a-zA-Z][\w:-]*(?:dialogue|speech|msg|message|quote|chat|bubble|line))\b[^>]*>/gi,
+    '\n',
+  );
+  s = s.replace(/<[^>]+>/g, ' ');
+  s = s
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+  s = s.replace(/[*_`~]+/g, '');
+  s = s.replace(/\r\n?/g, '\n');
+  return s;
+}
+
+function isCleanNpcName(rawName, excludedSet) {
+  const clean = String(rawName || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return false;
+  const parts = clean.split(' ');
+  if (parts.length < 1 || parts.length > 2) return false;
+  for (const p of parts) {
+    if (!NAME_PART_FULL_RE.test(p)) return false;
+    const low = p.toLowerCase();
+    if (EXCLUDED_STOPWORDS.has(low) || excludedSet.has(low)) return false;
+  }
+  return true;
+}
+
 function makeSnippet(text, matchIndex, matchLen) {
   if (!text) return '';
   const clean = text.replace(/\s+/g, ' ').trim();
@@ -627,6 +720,7 @@ function scanTextsForNpcs(st, chatKey, textList, excludedSet, tracker) {
     tracker.lastScanAt = Date.now();
     tracker.lastScanMsgCount = 0;
     tracker.lastScanFound = 0;
+    tracker.lastScanChars = 0;
     return false;
   }
 
@@ -634,75 +728,235 @@ function scanTextsForNpcs(st, chatKey, textList, excludedSet, tracker) {
     ? st.livingWorld.castByChat[chatKey]
     : [];
   const manualNames = new Set(manualList.map((m) => m.name.toLowerCase()));
+  const manualTokens = new Set();
+  for (const m of manualList) {
+    for (const part of m.name.toLowerCase().split(/\s+/)) {
+      if (part.length >= 3) manualTokens.add(part);
+    }
+  }
   const dismissed = new Set(
     Array.isArray(st.livingWorld.dismissedByChat[chatKey])
       ? st.livingWorld.dismissedByChat[chatKey]
       : [],
   );
 
-  const stats = new Map(); // lower -> { name, score, hits, cue, evidence, lastIdx }
-  const bump = (rawName, pts, cue, msgIdx, text, matchIndex, matchLen) => {
-    if (!rawName || !/^[A-Z][a-z]{2,14}$/.test(rawName)) return;
-    const low = rawName.toLowerCase();
-    if (
-      EXCLUDED_STOPWORDS.has(low) ||
-      excludedSet.has(low) ||
-      dismissed.has(low) ||
-      manualNames.has(low)
-    ) {
-      return;
-    }
+  const CUE_RANK = {
+    'dialogue tag': 5,
+    'speaker tag': 4,
+    'texted/called': 3,
+    'action beat': 2.5,
+    spoke: 2,
+    addressed: 1.6,
+    mentioned: 1,
+  };
+
+  const stats = new Map();
+  const bump = (rawName, pts, cue, msgIdx, snippetText) => {
+    const name = String(rawName || '').replace(/\s+/g, ' ').trim();
+    if (!isCleanNpcName(name, excludedSet)) return;
+    const low = name.toLowerCase();
+    if (dismissed.has(low) || manualNames.has(low)) return;
+    if (!low.includes(' ') && manualTokens.has(low)) return;
+
     let rec = stats.get(low);
     if (!rec) {
-      rec = { name: rawName, score: 0, hits: 0, cue, evidence: '', lastIdx: msgIdx };
+      rec = { name, score: 0, hits: 0, cue, evidence: '', lastIdx: msgIdx };
       stats.set(low, rec);
     }
     rec.score += pts;
     rec.hits += 1;
     if (msgIdx >= rec.lastIdx) rec.lastIdx = msgIdx;
-    const cueRank = cue === 'texted/called' ? 3 : cue === 'spoke' ? 2 : 1;
-    const prevRank = rec.cue === 'texted/called' ? 3 : rec.cue === 'spoke' ? 2 : 1;
+    const cueRank = CUE_RANK[cue] || 1;
+    const prevRank = CUE_RANK[rec.cue] || 0;
+    const cleanSnip = String(snippetText || '').replace(/\s+/g, ' ').trim().slice(0, 84);
     if (cueRank >= prevRank) {
       rec.cue = cue;
-      const snip = makeSnippet(text, matchIndex || 0, matchLen || rawName.length);
-      if (snip) rec.evidence = snip;
-    } else if (!rec.evidence) {
-      rec.evidence = makeSnippet(text, matchIndex || 0, matchLen || rawName.length);
+      if (cleanSnip) rec.evidence = cleanSnip;
+    } else if (!rec.evidence && cleanSnip) {
+      rec.evidence = cleanSnip;
     }
   };
 
+  const reOpenTag = /<([a-zA-Z][\w:-]*)\b([^>]*)>/g;
+  const reSpeakerAttr = /\b(speaker|data-speaker|character|char|sender|voice|npc|who|from)\s*=\s*["']([^"'<>]{1,48})["']/i;
+  const reNameAttr = /\b(name)\s*=\s*["']([^"'<>]{1,48})["']/i;
+
+  const reHdr = new RegExp(
+    `^[\\s—–―\\-=_*•✦✧◆◇▪▸►|¦\\/\\[\\]#()·:▁▂▃▄▅▆▇█▏▎▍▌▋▊▉░▒▓│┃┆┇┊┋║]{0,24}(${FULL_NAME_SRC})[\\s—–―\\-=_*•✦✧◆◇▪▸►|¦\\/\\[\\]#()·:▁▂▃▄▅▆▇█▏▎▍▌▋▊▉░▒▓│┃┆┇┊┋║]{0,28}$`,
+  );
+  const reCol = new RegExp(`^(${FULL_NAME_SRC})\\s*:\\s*\\S`);
+  const reQuoteStart = /^[\s✦✧◆◇•·\-—–―>]*["“]/;
+  const reActionSubj = new RegExp(`^(${FULL_NAME_SRC})\\s+([a-z']+)\\b`);
+
+  const reA1 = new RegExp(
+    `\\b(?:text|message|call|missed calls?|voicemail|note|email|ping|dm|notification)s?\\s+from\\s+(${FULL_NAME_SRC})\\b`,
+    'g',
+  );
+  const reA2 = new RegExp(`\\b(${FULL_NAME_SRC})\\s+(?:texted|messaged|called|rang|phoned|emailed|pinged)\\b`, 'g');
+  const reA3 = new RegExp(`\\b(${FULL_NAME_SRC})['’]s\\s+(?:text|message|call|voicemail|number|contact|phone)\\b`, 'g');
+  const reB1 = new RegExp(
+    `\\b(${FULL_NAME_SRC})\\s+(?:said|asked|replied|answered|muttered|whispered|yelled|shouted|laughed|chuckled|scoffed|snorted|groaned|sighed|grinned|smirked|snapped|teased|added|chimed|interrupted|offered|warned|reminded|barked|drawled|hummed|nodded|shrugged|leaned|stepped|knocked|waved|handed|passed|tossed|glanced|frowned|walked in|stopped by|dropped by|showed up)\\b`,
+    'g',
+  );
+  const reB2 = new RegExp(
+    `["”][^"”]{1,140}["”]\\s*,?\\s*(?:said|asked|muttered|called|teased|added|replied|snapped|whispered|laughed|scoffed)\\s+(${FULL_NAME_SRC})\\b`,
+    'g',
+  );
+  const rePoss = new RegExp(`\\b(${FULL_NAME_SRC})['’]s\\s+([a-z]{2,18})\\b`, 'g');
+  const reQuotes = /["“]([^"”]{2,320})["”]/g;
+  const reAddrMid = new RegExp(`,\\s*(${NAME_PART_SRC})\\s*(?:[,.!?…—–]|-(?![a-z]))`, 'g');
+  const reAddrEnd = new RegExp(`,\\s*(${NAME_PART_SRC})\\s*$`, 'g');
+  const reVocative = /\b([A-Z][a-z]{1,14})-(?:ah|ya|ssi|nim|hyung|noona|oppa|unnie|san|kun|chan|sama|senpai|sensei)\b/g;
+  const reC1 = new RegExp(
+    `\\b(?:tell|told|ask|asked|text|texted|call|called|meet|met|saw|seen|blame|blamed|ignore|ignored|check on|heard from|spoke to|spoke with|talked to|talked with|waiting on|waiting for|away from|toward|towards|beside|behind|near)\\s+(${FULL_NAME_SRC})\\b`,
+    'g',
+  );
+
+  const checkActionPara = (para, msgIdx) => {
+    const sents = para.split(/(?<=[.!?])\s+/);
+    for (let si = 0; si < sents.length; si++) {
+      const sent = sents[si].trim();
+      const ms = sent.match(reActionSubj);
+      if (ms && ACTION_BEAT_VERB_RE.test((ms[2] || '').toLowerCase())) {
+        bump(ms[1], 2.0, 'action beat', msgIdx, sent.slice(0, 82));
+      }
+    }
+  };
+
+  let totalChars = 0;
   for (let i = 0; i < textList.length; i++) {
-    const text = String(textList[i] || '');
+    const raw = textList[i];
+    const rawStr = typeof raw === 'string' ? raw : raw && raw.text ? raw.text : '';
+    const msgName = raw && typeof raw === 'object' && raw.name ? String(raw.name).trim() : '';
+    if (msgName) {
+      bump(msgName, 3.0, 'speaker tag', i, `${msgName}: (message speaker)`);
+    }
+    if (!rawStr) continue;
+
+    // 0. Strip reasoning/HUD meta blocks, then extract XML/HTML dialogue tag speaker attrs BEFORE stripping tags!
+    const noMeta = stripMetaBlocks(rawStr);
+    reOpenTag.lastIndex = 0;
+    for (const tm of noMeta.matchAll(reOpenTag)) {
+      const tagName = (tm[1] || '').toLowerCase();
+      const attrs = tm[2] || '';
+      if (!attrs || HTML_SKIP_NAME_TAGS.has(tagName)) continue;
+
+      const sm = attrs.match(reSpeakerAttr);
+      if (sm) {
+        const cand = cleanAttrSpeaker(sm[2]);
+        bump(cand, 3.5, 'dialogue tag', i, `<${tagName} ${sm[1]}="${sm[2]}">`);
+        continue;
+      }
+      if (!HTML_GENERIC_TAGS.has(tagName)) {
+        const nm = attrs.match(reNameAttr);
+        if (nm) {
+          const cand = cleanAttrSpeaker(nm[2]);
+          bump(cand, 3.0, 'dialogue tag', i, `<${tagName} ${nm[1]}="${nm[2]}">`);
+        }
+      }
+    }
+
+    const text = stripToScanLines(noMeta);
     if (!text) continue;
+    totalChars += text.length;
 
-    // Pattern A: strong phone / message / call cues
-    const reA1 =
-      /\b(?:text|message|call|missed call|voicemail|note|email|ping|dm|notification)\s+from\s+([A-Z][a-z]{2,14})\b/g;
-    for (const m of text.matchAll(reA1)) bump(m[1], 2.5, 'texted/called', i, text, m.index, m[0].length);
+    const paras = text.split(/\n+/).map((p) => p.trim()).filter(Boolean);
 
-    const reA2 = /\b([A-Z][a-z]{2,14})\s+(?:texted|messaged|called|rang|phoned|emailed|pinged)\b/g;
-    for (const m of text.matchAll(reA2)) bump(m[1], 2.5, 'texted/called', i, text, m.index, m[0].length);
+    // 1. Movement / action-beat paragraphs right before/after a quote line (NO "said" needed!)
+    for (let pi = 0; pi < paras.length; pi++) {
+      if (!reQuoteStart.test(paras[pi])) continue;
+      if (pi > 0 && !reQuoteStart.test(paras[pi - 1]) && !paras[pi - 1].startsWith('『')) {
+        checkActionPara(paras[pi - 1], i);
+      }
+      if (
+        pi + 1 < paras.length &&
+        !reQuoteStart.test(paras[pi + 1]) &&
+        !paras[pi + 1].startsWith('『') &&
+        !(pi + 2 < paras.length && reQuoteStart.test(paras[pi + 2]))
+      ) {
+        checkActionPara(paras[pi + 1], i);
+      }
+    }
 
-    const reA3 = /\b([A-Z][a-z]{2,14})['’]s\s+(?:text|message|call|voicemail|number|contact|phone)\b/g;
-    for (const m of text.matchAll(reA3)) bump(m[1], 2.0, 'texted/called', i, text, m.index, m[0].length);
+    // 2. Stylized speaker headers & line-start `Name:` tags
+    for (let li = 0; li < paras.length; li++) {
+      const ln = paras[li];
+      if (ln.length <= 72) {
+        const mh = ln.match(reHdr);
+        if (mh) {
+          const cand = mh[1];
+          const decorated = ln !== cand;
+          if (decorated || cand.includes(' ')) {
+            bump(cand, cand.includes(' ') ? 3.0 : 2.0, 'speaker tag', i, ln);
+            continue;
+          }
+        }
+      }
+      const mc = ln.match(reCol);
+      if (mc) bump(mc[1], 2.5, 'speaker tag', i, ln);
+    }
 
-    // Pattern B: dialogue tag / human action verbs
-    const reB1 =
-      /\b([A-Z][a-z]{2,14})\s+(?:said|asked|replied|answered|muttered|whispered|yelled|shouted|laughed|chuckled|scoffed|snorted|groaned|sighed|grinned|smirked|snapped|teased|added|chimed|interrupted|offered|warned|reminded|barked|drawled|hummed|nodded|shrugged|leaned|stepped|knocked|waved|handed|passed|tossed|glanced|frowned|walked in|stopped by|dropped by|showed up)\b/g;
-    for (const m of text.matchAll(reB1)) bump(m[1], 1.5, 'spoke', i, text, m.index, m[0].length);
+    // 3. Phone / message / call cues
+    reA1.lastIndex = 0;
+    for (const m of text.matchAll(reA1)) bump(m[1], 2.5, 'texted/called', i, makeSnippet(text, m.index, m[0].length));
+    reA2.lastIndex = 0;
+    for (const m of text.matchAll(reA2)) bump(m[1], 2.5, 'texted/called', i, makeSnippet(text, m.index, m[0].length));
+    reA3.lastIndex = 0;
+    for (const m of text.matchAll(reA3)) bump(m[1], 2.0, 'texted/called', i, makeSnippet(text, m.index, m[0].length));
 
-    const reB2 =
-      /["”][^"”]{1,120}["”]\s*,?\s*(?:said|asked|muttered|called|teased|added|replied|snapped|whispered|laughed|scoffed)\s+([A-Z][a-z]{2,14})\b/g;
-    for (const m of text.matchAll(reB2)) bump(m[1], 2.0, 'spoke', i, text, m.index, m[0].length);
+    // 4. Dialogue tags / spoken action verbs
+    reB1.lastIndex = 0;
+    for (const m of text.matchAll(reB1)) bump(m[1], 1.5, 'spoke', i, makeSnippet(text, m.index, m[0].length));
+    reB2.lastIndex = 0;
+    for (const m of text.matchAll(reB2)) bump(m[1], 2.0, 'spoke', i, makeSnippet(text, m.index, m[0].length));
 
-    // Pattern C: social mention / possessive
-    const reC1 =
-      /\b(?:tell|told|ask|asked|text|texted|call|called|meet|met|saw|seen|blame|blamed|ignore|ignored|check on|heard from|spoke to|spoke with|talked to|talked with|waiting on|waiting for)\s+([A-Z][a-z]{2,14})\b/g;
-    for (const m of text.matchAll(reC1)) bump(m[1], 1.0, 'mentioned', i, text, m.index, m[0].length);
+    // 5. General possessive (`Johnny's line of sight`, `Soap's grin`, skipping contractions)
+    rePoss.lastIndex = 0;
+    for (const m of text.matchAll(rePoss)) {
+      const follower = (m[2] || '').toLowerCase();
+      if (NON_POSS_FOLLOWERS.has(follower)) continue;
+      bump(m[1], 1.5, 'mentioned', i, makeSnippet(text, m.index, m[0].length));
+    }
 
-    const reC2 =
-      /\b([A-Z][a-z]{2,14})['’]s\s+(?:voice|laugh|tone|car|truck|jacket|keys|office|desk|place|apartment|shift|briefing|report|fault|idea)\b/g;
-    for (const m of text.matchAll(reC2)) bump(m[1], 1.0, 'mentioned', i, text, m.index, m[0].length);
+    // 6. Direct address & Korean/Japanese honorific vocatives inside quotes (`"Shut it, Soap."`, `"oi, Chan-ah,"`)
+    reQuotes.lastIndex = 0;
+    for (const qm of text.matchAll(reQuotes)) {
+      const q = qm[1] || '';
+      reAddrMid.lastIndex = 0;
+      for (const am of q.matchAll(reAddrMid)) bump(am[1], 1.6, 'addressed', i, qm[0]);
+      reAddrEnd.lastIndex = 0;
+      for (const am2 of q.matchAll(reAddrEnd)) bump(am2[1], 1.6, 'addressed', i, qm[0]);
+      reVocative.lastIndex = 0;
+      for (const vm of q.matchAll(reVocative)) bump(vm[1], 1.8, 'addressed', i, qm[0]);
+    }
+
+    // 7. Social mentions & spatial proximity
+    reC1.lastIndex = 0;
+    for (const m of text.matchAll(reC1)) bump(m[1], 1.0, 'mentioned', i, makeSnippet(text, m.index, m[0].length));
+  }
+
+  // Merge standalone first/last name hits (`Johnny`) into full names (`Johnny MacTavish`)
+  const fullKeys = Array.from(stats.keys()).filter((k) => k.includes(' '));
+  for (const fk of fullKeys) {
+    if (!stats.has(fk)) continue;
+    const parts = fk.split(' ');
+    const first = parts[0];
+    const last = parts[parts.length - 1];
+    for (const sk of Array.from(stats.keys())) {
+      if (sk === fk || sk.includes(' ')) continue;
+      if (sk === first || sk === last) {
+        const tgt = stats.get(fk);
+        const src = stats.get(sk);
+        tgt.score += src.score;
+        tgt.hits += src.hits;
+        if (src.lastIdx > tgt.lastIdx) tgt.lastIdx = src.lastIdx;
+        if ((CUE_RANK[src.cue] || 0) > (CUE_RANK[tgt.cue] || 0)) {
+          tgt.cue = src.cue;
+          tgt.evidence = src.evidence;
+        }
+        stats.delete(sk);
+      }
+    }
   }
 
   const prevAuto = Array.isArray(st.livingWorld.autoByChat[chatKey])
@@ -715,6 +969,7 @@ function scanTextsForNpcs(st, chatKey, textList, excludedSet, tracker) {
   for (const prev of prevAuto) {
     const low = prev.name.toLowerCase();
     if (dismissed.has(low) || manualNames.has(low)) continue;
+    if (!low.includes(' ') && manualTokens.has(low)) continue;
     if (prev.statusLocked) {
       const fresh = stats.get(low);
       merged.push({
@@ -739,7 +994,7 @@ function scanTextsForNpcs(st, chatKey, textList, excludedSet, tracker) {
     const derivedStatus = rec.lastIdx >= activeThresholdIdx ? 'active' : 'offscreen';
     const nextStatus = prev && prev.statusLocked ? prev.status : derivedStatus;
     merged.push({
-      id: prev ? prev.id : `auto_${low}`,
+      id: prev ? prev.id : `auto_${low.replace(/\s+/g, '_')}`,
       name: rec.name,
       tie: prev ? prev.tie || '' : '',
       cue: rec.cue,
@@ -757,6 +1012,7 @@ function scanTextsForNpcs(st, chatKey, textList, excludedSet, tracker) {
     for (const prev of prevAuto) {
       const low = prev.name.toLowerCase();
       if (used.has(low) || dismissed.has(low) || manualNames.has(low)) continue;
+      if (!low.includes(' ') && manualTokens.has(low)) continue;
       merged.push({ ...prev, status: 'offscreen' });
       used.add(low);
       if (merged.length >= MAX_AUTO_PER_CHAT) break;
@@ -766,6 +1022,7 @@ function scanTextsForNpcs(st, chatKey, textList, excludedSet, tracker) {
   tracker.lastScanAt = Date.now();
   tracker.lastScanMsgCount = textList.length;
   tracker.lastScanFound = candidates.length;
+  tracker.lastScanChars = totalChars;
 
   const prevSig = JSON.stringify(
     prevAuto.map((m) => [m.name, m.status, m.cue, m.evidence, m.hits, m.statusLocked]),
@@ -785,10 +1042,12 @@ function scanChatForNpcs(st, chatKey, messages, context, tracker) {
   const nonSystem = messages.filter((m) => m && String(m.role || '').toLowerCase() !== 'system');
   if (!nonSystem.length) return false;
 
-  const recentSlice = nonSystem.slice(-18).map((m) => extractMessageText(m).slice(0, 2400));
+  const recentSlice = nonSystem.slice(-24).map((m) => ({
+    text: extractMessageText(m).slice(0, 6000),
+    name: m && m.name ? String(m.name).trim().slice(0, 48) : '',
+  }));
   const excluded = collectExcludedNames(messages, context);
 
-  // Cache shallow plain-text snapshot strictly in RAM so `Rescan` works without another LLM call
   tracker.cachedTexts = recentSlice;
   tracker.cachedExcluded = Array.from(excluded);
 
@@ -1078,6 +1337,7 @@ function serializeState(st, chatKey) {
       lastScanAt: tracker.lastScanAt,
       msgCount: tracker.lastScanMsgCount,
       foundCount: tracker.lastScanFound,
+      charsCount: tracker.lastScanChars || 0,
       canRescan: Array.isArray(tracker.cachedTexts) && tracker.cachedTexts.length > 0,
     },
     pulseStatus: {
@@ -1616,7 +1876,7 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
         ok({
           state: serializeState(st, ck),
           preview: buildPreview(st, ck),
-          rescanNote: `Scanned ${t.cachedTexts.length} msgs · ${count} auto NPC${count === 1 ? '' : 's'} shown.`,
+          rescanNote: `Scanned ${t.cachedTexts.length} msgs (${t.lastScanChars >= 1000 ? (t.lastScanChars / 1000).toFixed(1) + 'k' : t.lastScanChars} chars) · ${count} auto NPC${count === 1 ? '' : 's'} shown.`,
         });
         break;
       }
