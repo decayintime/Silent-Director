@@ -1,5 +1,8 @@
 /**
- * Silent Director v1.3.1 — Lumiverse Spindle Backend (dist/backend.js)
+ * Silent Director v1.3.2 — Lumiverse Spindle Backend (dist/backend.js)
+ *
+ * Release v1.3.2:
+ * - Version-matched pair with frontend v1.3.2 (tap & Liquid Glass compositor fix).
  *
  * Hotfix v1.3.1:
  * - Fixes misplaced `themePrefs: { ...st.themePrefs }` inside `getStateSync()` (where `st` was still
@@ -20,7 +23,7 @@
  * Operator-scoped safe: isolates state per `userId` and replies with `frontendSessionId`.
  */
 
-const BACKEND_VERSION = '1.3.1';
+const BACKEND_VERSION = '1.3.2';
 
 const DIALS = [
   // Living-World Dials (4)
