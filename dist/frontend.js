@@ -1,16 +1,18 @@
+
 /**
- * Silent Director v1.2.2 — Lumiverse Spindle Frontend (dist/frontend.js)
+ * Silent Director v1.2.3 — Lumiverse Spindle Frontend (dist/frontend.js)
  *
- * Updates in v1.2.2:
- * - Smart World Dice box replaces forced manual queueing: shows live scene mode + % odds
- *   and lets you pick `Auto` (dice pacing) or `2/3/4/5/6` replies. Tapping a card is optional override only.
- * - True Bedroom / Quiet Mode wording + HOLD state when protecting private/intimate scenes.
- * - Per-chat Recurring NPCs (`This chat only` badge + `Auto: On/Off` chat reader + `AUTO` chips
- *   that dismiss cleanly with `×` and restore via `Undo hidden`).
- * - Preserves zig-zag rail, strict chat-only top-bar gating, Director Dials, and Anti-Slop Shield.
+ * Updates in v1.2.3:
+ * - Adds `List (N)` button right beside `Roster: On` in Recurring NPCs (this chat only).
+ * - Inline expandable NPC List panel showing every AUTO-scanned and PINNED NPC for this chat:
+ *   - Shows why Auto-Read picked up each name (`texted/called`, `spoke in chat`, `mentioned` + excerpt).
+ *   - Inline `Edit` button to fix name, relationship/vibe, and status (`In Play` / `Off` / `Muted`).
+ *     Saving an AUTO entry promotes it to PINNED (and hides the old misread name if renamed).
+ *   - Quick `Hide` / `Delete`, `Rescan` button, and per-name restore chips for hidden auto-scans.
+ *   - Hides duplicate compact chips underneath while `List` is open so mobile screens stay clean.
  */
 
-const EXPECTED_BACKEND = '1.2.2';
+const EXPECTED_BACKEND = '1.2.3';
 
 const TOPBAR_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
@@ -85,6 +87,14 @@ const DEFAULT_LIVING_WORLD = {
   autoDetectNpcs: true,
   cast: [],
   dismissedCount: 0,
+  dismissedNames: [],
+};
+
+const DEFAULT_SCAN_STATUS = {
+  lastScanAt: 0,
+  msgCount: 0,
+  foundCount: 0,
+  canRescan: false,
 };
 
 const DEFAULT_PULSE_STATUS = {
@@ -204,9 +214,7 @@ const STYLE_CSS = `
   transform-origin: top right !important;
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
-#sd_overlay.open .sd-dropdown {
-  transform: translateY(0) scale(1) !important;
-}
+#sd_overlay.open .sd-dropdown { transform: translateY(0) scale(1) !important; }
 
 /* Header Strip */
 #sd_overlay .sd-head {
@@ -278,10 +286,7 @@ const STYLE_CSS = `
   flex: 1 1 auto !important;
   min-height: 0 !important;
 }
-#sd_overlay .sd-zigzag {
-  display: flex !important;
-  flex-direction: column !important;
-}
+#sd_overlay .sd-zigzag { display: flex !important; flex-direction: column !important; }
 
 #sd_overlay .sd-sec {
   position: relative !important;
@@ -558,11 +563,7 @@ const STYLE_CSS = `
 }
 
 /* Segmented Controls */
-#sd_overlay .sd-seg {
-  display: flex !important;
-  gap: 3px !important;
-  flex: 1 1 auto !important;
-}
+#sd_overlay .sd-seg { display: flex !important; gap: 3px !important; flex: 1 1 auto !important; }
 #sd_overlay .sd-seg-btn {
   flex: 1 1 0 !important;
   padding: 5px 3px !important;
@@ -603,27 +604,12 @@ const STYLE_CSS = `
   color: rgba(244, 239, 243, 0.8) !important;
   flex: none !important;
 }
-#sd_overlay .sd-scene-tag.quiet {
-  background: rgba(186, 174, 255, 0.2) !important;
-  color: #e4dfff !important;
-}
-#sd_overlay .sd-scene-tag.public {
-  background: rgba(239, 183, 202, 0.2) !important;
-  color: #f8dce5 !important;
-}
-#sd_overlay .sd-scene-tag.transit {
-  background: rgba(125, 211, 252, 0.18) !important;
-  color: #bae6fd !important;
-}
-#sd_overlay .sd-scene-tag.idle {
-  background: rgba(253, 224, 71, 0.14) !important;
-  color: #fef08a !important;
-}
-#sd_overlay .sd-beat-grid {
-  display: grid !important;
-  grid-template-columns: 1fr 1fr !important;
-  gap: 5px !important;
-}
+#sd_overlay .sd-scene-tag.quiet { background: rgba(186, 174, 255, 0.2) !important; color: #e4dfff !important; }
+#sd_overlay .sd-scene-tag.public { background: rgba(239, 183, 202, 0.2) !important; color: #f8dce5 !important; }
+#sd_overlay .sd-scene-tag.transit { background: rgba(125, 211, 252, 0.18) !important; color: #bae6fd !important; }
+#sd_overlay .sd-scene-tag.idle { background: rgba(253, 224, 71, 0.14) !important; color: #fef08a !important; }
+
+#sd_overlay .sd-beat-grid { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 5px !important; }
 #sd_overlay .sd-pulse-chip {
   padding: 6px 7px !important;
   border-radius: 8px !important;
@@ -643,35 +629,18 @@ const STYLE_CSS = `
   gap: 4px !important;
   width: 100% !important;
 }
-#sd_overlay .sd-pulse-chip .sd-b-top {
-  font-size: 10.5px !important;
-  font-weight: 800 !important;
-}
-#sd_overlay .sd-pulse-chip .sd-b-pct {
-  font-size: 9px !important;
-  font-weight: 800 !important;
-  color: #efb7ca !important;
-}
-#sd_overlay .sd-pulse-chip .sd-b-sub {
-  font-size: 9px !important;
-  opacity: 0.68 !important;
-}
-#sd_overlay .sd-pulse-chip.held {
-  opacity: 0.45 !important;
-}
-#sd_overlay .sd-pulse-chip.held .sd-b-pct {
-  color: #dcd5ff !important;
-}
+#sd_overlay .sd-pulse-chip .sd-b-top { font-size: 10.5px !important; font-weight: 800 !important; }
+#sd_overlay .sd-pulse-chip .sd-b-pct { font-size: 9px !important; font-weight: 800 !important; color: #efb7ca !important; }
+#sd_overlay .sd-pulse-chip .sd-b-sub { font-size: 9px !important; opacity: 0.68 !important; }
+#sd_overlay .sd-pulse-chip.held { opacity: 0.45 !important; }
+#sd_overlay .sd-pulse-chip.held .sd-b-pct { color: #dcd5ff !important; }
 #sd_overlay .sd-pulse-chip.forced {
   border-color: #efb7ca !important;
   background: #efb7ca !important;
   color: #19121e !important;
 }
 #sd_overlay .sd-pulse-chip.forced .sd-b-pct,
-#sd_overlay .sd-pulse-chip.forced .sd-b-sub {
-  color: #19121e !important;
-  opacity: 0.85 !important;
-}
+#sd_overlay .sd-pulse-chip.forced .sd-b-sub { color: #19121e !important; opacity: 0.85 !important; }
 
 #sd_overlay .sd-action-btn {
   padding: 5px 9px !important;
@@ -699,14 +668,25 @@ const STYLE_CSS = `
   font-weight: 800 !important;
   cursor: pointer !important;
   flex: none !important;
+  white-space: nowrap !important;
+}
+#sd_overlay .sd-ghost-btn.on {
+  background: #efb7ca !important;
+  border-color: #efb7ca !important;
+  color: #19121e !important;
 }
 #sd_overlay .sd-ghost-btn.off {
   border-color: rgba(255, 255, 255, 0.14) !important;
   background: rgba(255, 255, 255, 0.04) !important;
   color: rgba(244, 239, 243, 0.56) !important;
 }
+#sd_overlay .sd-ghost-btn.danger {
+  border-color: rgba(248, 113, 113, 0.38) !important;
+  background: rgba(248, 113, 113, 0.12) !important;
+  color: #fecaca !important;
+}
 
-/* Cast Chips */
+/* Cast Chips (Compact view when List is closed) */
 #sd_overlay .sd-cast-chip {
   display: inline-flex !important;
   align-items: center !important;
@@ -745,16 +725,22 @@ const STYLE_CSS = `
   background: rgba(186, 174, 255, 0.22) !important;
   color: #e4dfff !important;
 }
-#sd_overlay .sd-cast-chip.active .sd-auto-tag {
+#sd_overlay .sd-pin-tag {
+  font-size: 7.5px !important;
+  font-weight: 900 !important;
+  letter-spacing: 0.04em !important;
+  text-transform: uppercase !important;
+  padding: 1px 4px !important;
+  border-radius: 4px !important;
+  background: rgba(239, 183, 202, 0.22) !important;
+  color: #f8dce5 !important;
+}
+#sd_overlay .sd-cast-chip.active .sd-auto-tag,
+#sd_overlay .sd-cast-chip.active .sd-pin-tag {
   background: rgba(25, 18, 30, 0.2) !important;
   color: #19121e !important;
 }
-#sd_overlay .sd-cast-state {
-  font-size: 8.5px !important;
-  font-weight: 900 !important;
-  text-transform: uppercase !important;
-  opacity: 0.8 !important;
-}
+#sd_overlay .sd-cast-state { font-size: 8.5px !important; font-weight: 900 !important; text-transform: uppercase !important; opacity: 0.8 !important; }
 #sd_overlay .sd-x {
   width: 16px !important;
   height: 16px !important;
@@ -767,6 +753,106 @@ const STYLE_CSS = `
   text-align: center !important;
   cursor: pointer !important;
   flex: none !important;
+}
+
+/* ---------- Inline Expandable Scanned & Pinned NPC List ---------- */
+#sd_overlay .sd-npc-panel {
+  display: none !important;
+  flex-direction: column !important;
+  gap: 7px !important;
+  padding: 8px !important;
+  border-radius: 11px !important;
+  background: rgba(0, 0, 0, 0.3) !important;
+  border: 1px solid rgba(239, 183, 202, 0.22) !important;
+}
+#sd_overlay .sd-npc-panel.open { display: flex !important; }
+#sd_overlay .sd-npc-list-meta {
+  font-size: 9.5px !important;
+  line-height: 1.3 !important;
+  color: rgba(244, 239, 243, 0.58) !important;
+}
+#sd_overlay .sd-npc-card {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 5px !important;
+  padding: 7px 8px !important;
+  border-radius: 10px !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+}
+#sd_overlay .sd-npc-card.editing {
+  background: rgba(239, 183, 202, 0.07) !important;
+  border-color: rgba(239, 183, 202, 0.42) !important;
+}
+#sd_overlay .sd-npc-card-top {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+}
+#sd_overlay .sd-npc-card-id {
+  display: flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  flex-wrap: wrap !important;
+}
+#sd_overlay .sd-npc-name {
+  font-size: 11.5px !important;
+  font-weight: 800 !important;
+  color: #faf5f8 !important;
+}
+#sd_overlay .sd-npc-status-pill {
+  font-size: 8.5px !important;
+  font-weight: 900 !important;
+  text-transform: uppercase !important;
+  padding: 1.5px 6px !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: rgba(244, 239, 243, 0.8) !important;
+  cursor: pointer !important;
+}
+#sd_overlay .sd-npc-status-pill.active {
+  background: #efb7ca !important;
+  border-color: #efb7ca !important;
+  color: #19121e !important;
+}
+#sd_overlay .sd-npc-status-pill.offscreen {
+  background: rgba(239, 183, 202, 0.14) !important;
+  border-color: rgba(239, 183, 202, 0.42) !important;
+  color: #f6d4df !important;
+}
+#sd_overlay .sd-npc-status-pill.muted {
+  opacity: 0.52 !important;
+  text-decoration: line-through !important;
+}
+#sd_overlay .sd-npc-actions {
+  display: flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  flex: none !important;
+}
+#sd_overlay .sd-npc-detail {
+  font-size: 9.5px !important;
+  line-height: 1.32 !important;
+  color: rgba(244, 239, 243, 0.64) !important;
+  word-break: break-word !important;
+}
+#sd_overlay .sd-npc-snippet {
+  font-size: 9px !important;
+  line-height: 1.28 !important;
+  color: rgba(220, 213, 255, 0.72) !important;
+  font-style: italic !important;
+  word-break: break-word !important;
+}
+#sd_overlay .sd-dismissed-box {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 4px !important;
+  padding-top: 6px !important;
+  border-top: 1px dashed rgba(255, 255, 255, 0.1) !important;
 }
 
 /* Forms & Inputs */
@@ -782,24 +868,20 @@ const STYLE_CSS = `
 #sd_overlay .sd-form.open { display: flex !important; }
 #sd_overlay .sd-input {
   width: 100% !important;
-  padding: 7px 10px !important;
+  padding: 6px 9px !important;
   border-radius: 9px !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  background: rgba(0, 0, 0, 0.34) !important;
+  background: rgba(0, 0, 0, 0.36) !important;
   color: #fff !important;
   font-family: inherit !important;
-  font-size: 12px !important;
+  font-size: 11.5px !important;
   outline: none !important;
 }
 #sd_overlay .sd-input:focus { border-color: rgba(239, 183, 202, 0.72) !important; }
 #sd_overlay .sd-icon-inp { width: 42px !important; text-align: center !important; flex: none !important; }
 
 /* Dials Grid */
-#sd_overlay .sd-grid {
-  display: grid !important;
-  grid-template-columns: 1fr 1fr !important;
-  gap: 6px !important;
-}
+#sd_overlay .sd-grid { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 6px !important; }
 #sd_overlay .sd-dial {
   position: relative !important;
   text-align: left !important;
@@ -825,11 +907,7 @@ const STYLE_CSS = `
   font-weight: 700 !important;
   line-height: 1.2 !important;
 }
-#sd_overlay .sd-dial-desc {
-  font-size: 9px !important;
-  color: rgba(244, 239, 243, 0.54) !important;
-  line-height: 1.2 !important;
-}
+#sd_overlay .sd-dial-desc { font-size: 9px !important; color: rgba(244, 239, 243, 0.54) !important; line-height: 1.2 !important; }
 #sd_overlay .sd-dial.on .sd-dial-desc { color: #f8dce5 !important; }
 #sd_overlay .sd-dial.is-custom { padding-right: 22px !important; }
 #sd_overlay .sd-dial.is-custom .sd-dial-desc {
@@ -952,7 +1030,7 @@ const esc = (s) =>
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] || c
   ));
 
-const SEC_KEY = 'sd_open_sections_v4';
+const SEC_KEY = 'sd_open_sections_v5';
 
 function getChatHintFromUrl() {
   try {
@@ -966,6 +1044,16 @@ function getChatHintFromUrl() {
     if (m && m[1]) return decodeURIComponent(m[1]).trim().slice(0, 120);
   } catch {}
   return '';
+}
+
+function formatAgo(ts) {
+  if (!ts) return '';
+  const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (diffSec < 10) return 'just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const min = Math.round(diffSec / 60);
+  if (min < 60) return `${min}m ago`;
+  return `${Math.round(min / 60)}h ago`;
 }
 
 export function setup(ctx) {
@@ -987,15 +1075,19 @@ export function setup(ctx) {
     sticky: false,
     customDials: [],
     antiSlop: { enabled: false, level: 'light', customBans: [] },
-    livingWorld: { ...DEFAULT_LIVING_WORLD, cast: [] },
+    livingWorld: { ...DEFAULT_LIVING_WORLD, cast: [], dismissedNames: [] },
+    scanStatus: { ...DEFAULT_SCAN_STATUS },
     pulseStatus: { ...DEFAULT_PULSE_STATUS, dicePct: { ...DEFAULT_PULSE_STATUS.dicePct } },
   };
 
   let preview = '';
   let syncWarning = '';
+  let rescanNote = '';
   let isOpen = false;
   let showNewForm = false;
   let showCastForm = false;
+  let showNpcList = false;
+  let editingCastId = null;
   let showPreview = false;
   let openSections = new Set(['pulse']);
   try {
@@ -1067,8 +1159,15 @@ export function setup(ctx) {
       syncWarning = '';
     }
 
+    const prevChatKey = state.chatKey;
+    const nextChatKey = typeof incoming.chatKey === 'string' ? incoming.chatKey : state.chatKey;
+    if (prevChatKey && nextChatKey && prevChatKey !== nextChatKey) {
+      editingCastId = null;
+      rescanNote = '';
+    }
+
     state = {
-      chatKey: typeof incoming.chatKey === 'string' ? incoming.chatKey : state.chatKey,
+      chatKey: nextChatKey,
       chatLabel: typeof incoming.chatLabel === 'string' ? incoming.chatLabel : state.chatLabel,
       activeDials: Array.isArray(incoming.activeDials) ? incoming.activeDials : state.activeDials,
       whisper: typeof incoming.whisper === 'string' ? incoming.whisper : state.whisper,
@@ -1096,8 +1195,14 @@ export function setup(ctx) {
                 : true,
             cast: Array.isArray(incoming.livingWorld.cast) ? incoming.livingWorld.cast : [],
             dismissedCount: Number(incoming.livingWorld.dismissedCount) || 0,
+            dismissedNames: Array.isArray(incoming.livingWorld.dismissedNames)
+              ? incoming.livingWorld.dismissedNames
+              : [],
           }
         : state.livingWorld,
+      scanStatus: incoming.scanStatus && typeof incoming.scanStatus === 'object'
+        ? { ...DEFAULT_SCAN_STATUS, ...incoming.scanStatus }
+        : state.scanStatus,
       pulseStatus: hasPulseStatus
         ? {
             ...DEFAULT_PULSE_STATUS,
@@ -1109,6 +1214,10 @@ export function setup(ctx) {
           }
         : state.pulseStatus,
     };
+
+    if (editingCastId && !state.livingWorld.cast.some((m) => m.id === editingCastId)) {
+      editingCastId = null;
+    }
     recomputeLocalPulseStatus();
   }
 
@@ -1162,6 +1271,8 @@ export function setup(ctx) {
     const cur = getChatHintFromUrl();
     if (cur && cur !== lastSeenHint) {
       lastSeenHint = cur;
+      editingCastId = null;
+      rescanNote = '';
       void rpc('sd_get').then(applyStateResponse).catch(() => {});
     }
   }
@@ -1217,10 +1328,7 @@ export function setup(ctx) {
         const cr = container.getBoundingClientRect();
         if (cr.height > window.innerHeight * 0.42) break;
         const btns = container.querySelectorAll('button, [role="button"]');
-        if (btns.length >= 2) {
-          hasComposerButtons = true;
-          break;
-        }
+        if (btns.length >= 2) { hasComposerButtons = true; break; }
         container = container.parentElement;
       }
       if (!hasComposerButtons) continue;
@@ -1230,15 +1338,11 @@ export function setup(ctx) {
         const cy = Math.round(Math.max(4, Math.min(window.innerHeight - 4, r.top + Math.min(r.height * 0.5, 22))));
         const hit = document.elementFromPoint(cx, cy);
         if (hit && !hit.closest('#sd_overlay') && !hit.closest('#sd_topbar_btn')) {
-          if (hit !== el && !el.contains(hit) && (!container || !container.contains(hit))) {
-            continue;
-          }
+          if (hit !== el && !el.contains(hit) && (!container || !container.contains(hit))) continue;
         }
       }
 
-      if (!best || r.bottom > best.rect.bottom) {
-        best = { el, rect: r, container };
-      }
+      if (!best || r.bottom > best.rect.bottom) best = { el, rect: r, container };
     }
     return best;
   }
@@ -1251,10 +1355,7 @@ export function setup(ctx) {
   function mountIntoTopBar() {
     checkChatRouteSwitch();
     const composer = findActiveChatComposer();
-    if (!composer) {
-      hideTopBtn();
-      return;
-    }
+    if (!composer) { hideTopBtn(); return; }
 
     const candidates = [];
     const nodes = document.querySelectorAll('button, [role="button"], a');
@@ -1276,18 +1377,13 @@ export function setup(ctx) {
         const hx = Math.round(Math.max(2, Math.min(window.innerWidth - 2, (r.left + r.right) / 2)));
         const hy = Math.round(Math.max(2, Math.min(window.innerHeight - 2, (r.top + r.bottom) / 2)));
         const hit = document.elementFromPoint(hx, hy);
-        if (hit && hit !== el && !el.contains(hit) && !hit.contains(el) && !hit.closest('#sd_overlay')) {
-          continue;
-        }
+        if (hit && hit !== el && !el.contains(hit) && !hit.contains(el) && !hit.closest('#sd_overlay')) continue;
       }
 
       candidates.push({ el, rect: r, cy: (r.top + r.bottom) / 2 });
     }
 
-    if (!candidates.length) {
-      hideTopBtn();
-      return;
-    }
+    if (!candidates.length) { hideTopBtn(); return; }
 
     const rows = [];
     for (const c of candidates) {
@@ -1313,10 +1409,7 @@ export function setup(ctx) {
       else break;
     }
 
-    if (cluster.length < 2) {
-      hideTopBtn();
-      return;
-    }
+    if (cluster.length < 2) { hideTopBtn(); return; }
 
     const leftmost = cluster[cluster.length - 1];
     let insertBeforeEl = leftmost.el;
@@ -1377,9 +1470,7 @@ export function setup(ctx) {
         (target === topBtn ||
           topBtn.contains(target) ||
           (target instanceof Element && target.closest('#sd_overlay')))
-      ) {
-        continue;
-      }
+      ) continue;
       scheduleMount();
       break;
     }
@@ -1482,15 +1573,38 @@ export function setup(ctx) {
                 <div class="sd-row-wrap" style="justify-content:flex-start;">
                   <button type="button" class="sd-ghost-btn" id="sd_autodetect_btn" data-act="toggleAutoDetect">Auto-Read: On</button>
                   <button type="button" class="sd-ghost-btn" id="sd_cast_include_btn" data-act="toggleIncludeCast">Roster: On</button>
+                  <button type="button" class="sd-ghost-btn" id="sd_npc_list_btn" data-act="toggleNpcList">List (0)</button>
                   <button type="button" class="sd-ghost-btn" id="sd_cast_toggle_btn" data-act="toggleCastForm">+ Add</button>
-                  <button type="button" class="sd-ghost-btn off" id="sd_undo_dismiss_btn" data-act="resetDismissed" style="display:none;">Restore hidden</button>
                 </div>
+
+                <!-- Inline Editable NPC List Panel -->
+                <div class="sd-npc-panel" id="sd_npc_panel">
+                  <div class="sd-row">
+                    <span class="sd-label" style="color:#f4cdd9 !important;">Scanned & Pinned NPCs</span>
+                    <div style="display:flex;align-items:center;gap:5px;">
+                      <button type="button" class="sd-ghost-btn" id="sd_rescan_btn" data-act="rescanNpcs">Rescan</button>
+                      <button type="button" class="sd-ghost-btn off" data-act="toggleNpcList">Close</button>
+                    </div>
+                  </div>
+                  <div class="sd-npc-list-meta" id="sd_npc_scan_meta">Not scanned yet — send 1 reply in this chat.</div>
+                  <div id="sd_npc_list_rows" style="display:flex;flex-direction:column;gap:6px;"></div>
+                  <div class="sd-dismissed-box" id="sd_dismissed_box" style="display:none;">
+                    <div class="sd-row">
+                      <span class="sd-label" style="font-size:8.5px;">Hidden Auto-Scans</span>
+                      <button type="button" class="sd-ghost-btn off" data-act="resetDismissed">Restore all</button>
+                    </div>
+                    <div class="sd-row-wrap" id="sd_dismissed_chips"></div>
+                  </div>
+                </div>
+
+                <!-- Add New NPC Form -->
                 <div class="sd-form" id="sd_cast_form">
                   <div class="sd-row" style="gap:5px;">
                     <input type="text" class="sd-input" id="sd_cast_name" maxlength="28" placeholder="Name (e.g. Soap, Price)" style="flex:1;" />
-                    <select class="sd-input" id="sd_cast_status" style="width:102px;flex:none;padding:7px 6px;">
+                    <select class="sd-input" id="sd_cast_status" style="width:102px;flex:none;padding:6px;">
                       <option value="offscreen">Off-Screen</option>
                       <option value="active">In Play</option>
+                      <option value="muted">Muted</option>
                     </select>
                   </div>
                   <input type="text" class="sd-input" id="sd_cast_tie" maxlength="120" placeholder="Relationship / vibe (e.g. dry coworker, ribs them)" />
@@ -1499,6 +1613,7 @@ export function setup(ctx) {
                     <button type="button" class="sd-ghost-btn" data-act="toggleCastForm">Cancel</button>
                   </div>
                 </div>
+
                 <div class="sd-row-wrap" id="sd_cast_chips"></div>
               </div>
             </div>
@@ -1645,8 +1760,14 @@ export function setup(ctx) {
   const chatScopeEl = overlay.querySelector('#sd_chat_scope');
   const autoDetectBtn = overlay.querySelector('#sd_autodetect_btn');
   const castIncludeBtn = overlay.querySelector('#sd_cast_include_btn');
+  const npcListBtn = overlay.querySelector('#sd_npc_list_btn');
   const castToggleBtn = overlay.querySelector('#sd_cast_toggle_btn');
-  const undoDismissBtn = overlay.querySelector('#sd_undo_dismiss_btn');
+  const npcPanelEl = overlay.querySelector('#sd_npc_panel');
+  const npcScanMetaEl = overlay.querySelector('#sd_npc_scan_meta');
+  const npcListRowsEl = overlay.querySelector('#sd_npc_list_rows');
+  const rescanBtnEl = overlay.querySelector('#sd_rescan_btn');
+  const dismissedBoxEl = overlay.querySelector('#sd_dismissed_box');
+  const dismissedChipsEl = overlay.querySelector('#sd_dismissed_chips');
   const castFormEl = overlay.querySelector('#sd_cast_form');
   const castNameEl = overlay.querySelector('#sd_cast_name');
   const castStatusEl = overlay.querySelector('#sd_cast_status');
@@ -1729,6 +1850,119 @@ export function setup(ctx) {
     secSlopEl.classList.toggle('active', state.antiSlop.enabled);
   }
 
+  function renderNpcListPanel() {
+    const lw = state.livingWorld;
+    const ss = state.scanStatus || DEFAULT_SCAN_STATUS;
+    const cast = Array.isArray(lw.cast) ? lw.cast : [];
+    const total = cast.length;
+
+    npcListBtn.textContent = `List (${total})`;
+    npcListBtn.classList.toggle('on', showNpcList);
+    npcPanelEl.classList.toggle('open', showNpcList);
+
+    if (!showNpcList) return;
+
+    rescanBtnEl.style.opacity = ss.canRescan ? '1' : '0.6';
+    const quietHint = state.pulseStatus.heldByQuiet ? ' · Quiet Mode holding in scene.' : '';
+    if (rescanNote) {
+      npcScanMetaEl.textContent = `${rescanNote}${quietHint}`;
+    } else if (ss.lastScanAt) {
+      const autoCount = cast.filter((m) => m.source === 'auto').length;
+      const pinCount = cast.filter((m) => m.source !== 'auto').length;
+      npcScanMetaEl.textContent =
+        `Last scan ${formatAgo(ss.lastScanAt)} (${ss.msgCount} msgs) · ${autoCount} auto, ${pinCount} pinned${quietHint}`;
+    } else {
+      const autoCount = cast.filter((m) => m.source === 'auto').length;
+      const pinCount = cast.filter((m) => m.source !== 'auto').length;
+      npcScanMetaEl.textContent =
+        `${autoCount} auto, ${pinCount} pinned · send 1 reply in this chat to auto-scan${quietHint}`;
+    }
+
+    if (!cast.length) {
+      npcListRowsEl.innerHTML = `<span class="sd-sub">Nothing scanned or added in this chat yet. Send a reply or tap <b>+ Add</b>.</span>`;
+    } else {
+      npcListRowsEl.innerHTML = cast
+        .map((m) => {
+          const isAuto = m.source === 'auto';
+          const badge = isAuto
+            ? `<span class="sd-auto-tag">AUTO</span>`
+            : `<span class="sd-pin-tag">PINNED</span>`;
+          const stLabel = m.status === 'active' ? 'In Play' : m.status === 'offscreen' ? 'Off' : 'Muted';
+
+          if (editingCastId === m.id) {
+            return `
+              <div class="sd-npc-card editing" data-npc-card="${esc(m.id)}">
+                <div class="sd-row">
+                  <span class="sd-label" style="color:#f4cdd9 !important;">${isAuto ? 'Fix & Pin NPC' : 'Edit NPC'}</span>
+                  ${badge}
+                </div>
+                <div class="sd-row" style="gap:5px;">
+                  <input type="text" class="sd-input" id="sd_edit_name" maxlength="28" value="${esc(m.name)}" placeholder="Name" style="flex:1;" />
+                  <select class="sd-input" id="sd_edit_status" style="width:98px;flex:none;padding:6px;">
+                    <option value="active"${m.status === 'active' ? ' selected' : ''}>In Play</option>
+                    <option value="offscreen"${m.status === 'offscreen' ? ' selected' : ''}>Off-Screen</option>
+                    <option value="muted"${m.status === 'muted' ? ' selected' : ''}>Muted</option>
+                  </select>
+                </div>
+                <input type="text" class="sd-input" id="sd_edit_tie" maxlength="120" value="${esc(m.tie || '')}" placeholder="Role / tie to {{char}} (e.g. coworker, ribs them)" />
+                ${isAuto && m.evidence ? `<div class="sd-npc-snippet">Found in: "${esc(m.evidence)}"</div>` : ''}
+                <div class="sd-row" style="gap:5px;">
+                  <button type="button" class="sd-action-btn on" style="flex:1;" data-save-edit="${esc(m.id)}">${isAuto ? 'Save & Pin' : 'Save'}</button>
+                  <button type="button" class="sd-ghost-btn off" data-act="cancelEditCast">Cancel</button>
+                </div>
+              </div>
+            `;
+          }
+
+          let detailHtml = '';
+          if (m.tie) {
+            detailHtml += `<div class="sd-npc-detail">${esc(m.tie)}</div>`;
+          } else if (isAuto) {
+            const hitsTxt = m.hits > 1 ? ` · ${m.hits}×` : '';
+            const cueTxt = m.cue ? m.cue : 'detected in chat';
+            detailHtml += `<div class="sd-npc-detail">Why: ${esc(cueTxt)}${hitsTxt} (no tie saved — tap Edit)</div>`;
+          } else {
+            detailHtml += `<div class="sd-npc-detail" style="opacity:0.6;">No relationship note — tap Edit to add one.</div>`;
+          }
+          if (isAuto && m.evidence) {
+            detailHtml += `<div class="sd-npc-snippet">"${esc(m.evidence)}"</div>`;
+          }
+
+          return `
+            <div class="sd-npc-card" data-npc-card="${esc(m.id)}">
+              <div class="sd-npc-card-top">
+                <div class="sd-npc-card-id">
+                  <span class="sd-npc-name">${esc(m.name)}</span>
+                  ${badge}
+                  <button type="button" class="sd-npc-status-pill ${m.status}" data-cycle-cast="${esc(m.id)}" title="Tap to cycle In Play / Off / Muted">${stLabel}</button>
+                </div>
+                <div class="sd-npc-actions">
+                  <button type="button" class="sd-ghost-btn" data-edit-cast="${esc(m.id)}">Edit</button>
+                  <button type="button" class="sd-ghost-btn danger" data-del-cast="${esc(m.id)}" title="${isAuto ? 'Hide wrong auto-scan' : 'Remove NPC'}">${isAuto ? 'Hide' : 'Del'}</button>
+                </div>
+              </div>
+              ${detailHtml}
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    const hiddenNames = Array.isArray(lw.dismissedNames) ? lw.dismissedNames : [];
+    if (hiddenNames.length > 0) {
+      dismissedBoxEl.style.display = 'flex';
+      dismissedChipsEl.innerHTML = hiddenNames
+        .map(
+          (nm) =>
+            `<button type="button" class="sd-chip suggest" data-restore-one="${esc(nm)}" title="Restore ${esc(nm)}">+ ${esc(nm)}</button>`,
+        )
+        .join('');
+    } else {
+      dismissedBoxEl.style.display = 'none';
+      dismissedChipsEl.innerHTML = '';
+    }
+  }
+
   function syncPulseUI() {
     const lw = state.livingWorld;
     const ps = state.pulseStatus;
@@ -1788,9 +2022,7 @@ export function setup(ctx) {
       b.classList.toggle('forced', isForced);
       b.classList.toggle('held', !isForced && Boolean(ps.heldByQuiet));
       const pctEl = b.querySelector(`[data-pct-for="${k}"]`);
-      if (pctEl) {
-        pctEl.textContent = isForced ? 'NEXT' : ps.heldByQuiet ? 'HOLD' : `${pctMap[k] ?? 25}%`;
-      }
+      if (pctEl) pctEl.textContent = isForced ? 'NEXT' : ps.heldByQuiet ? 'HOLD' : `${pctMap[k] ?? 25}%`;
     });
 
     forceBtnEl.classList.toggle('on', ps.forcePulse);
@@ -1799,9 +2031,7 @@ export function setup(ctx) {
       ? 'Quiet Mode holds auto beats; tap only to force.'
       : 'Automatic — tap a card only to override.';
 
-    chatScopeEl.textContent = state.chatLabel
-      ? `This chat · ${state.chatLabel}`
-      : 'This chat only';
+    chatScopeEl.textContent = state.chatLabel ? `This chat · ${state.chatLabel}` : 'This chat only';
 
     autoDetectBtn.textContent = lw.autoDetectNpcs ? 'Auto-Read: On' : 'Auto-Read: Off';
     autoDetectBtn.classList.toggle('off', !lw.autoDetectNpcs);
@@ -1810,37 +2040,39 @@ export function setup(ctx) {
     castToggleBtn.textContent = showCastForm ? 'Close' : '+ Add';
     castFormEl.classList.toggle('open', showCastForm);
 
-    if (lw.dismissedCount > 0) {
-      undoDismissBtn.style.display = 'inline-flex';
-      undoDismissBtn.textContent = `Restore (${lw.dismissedCount})`;
-    } else {
-      undoDismissBtn.style.display = 'none';
-    }
+    renderNpcListPanel();
 
-    if (!lw.cast.length) {
-      castChipsEl.innerHTML = `<span class="sd-sub">${
-        lw.autoDetectNpcs
-          ? 'Auto-Read scans this chat for named NPCs as you play. Tap <b>+ Add</b> to pin someone early.'
-          : 'No NPCs saved for this chat yet. Tap <b>+ Add</b> to pin one here.'
-      }</span>`;
+    // Hide duplicate compact chips underneath while the detailed NPC List is open
+    if (showNpcList) {
+      castChipsEl.style.display = 'none';
     } else {
-      castChipsEl.innerHTML = lw.cast
-        .map((m) => {
-          const stLabel = m.status === 'active' ? 'In Play' : m.status === 'offscreen' ? 'Off' : 'Muted';
-          const autoTag = m.source === 'auto' ? `<span class="sd-auto-tag">AUTO</span>` : '';
-          const tip = m.source === 'auto'
-            ? `${m.name} (${m.tie || 'auto-read from chat'}) — tap to cycle or × to hide`
-            : `${m.tie || m.name} — tap to cycle In Play / Off / Muted`;
-          return `
-            <span class="sd-cast-chip ${m.status}" role="button" tabindex="0" data-cycle-cast="${esc(m.id)}" title="${esc(tip)}">
-              <span>${esc(m.name)}</span>
-              ${autoTag}
-              <span class="sd-cast-state">${stLabel}</span>
-              <button type="button" class="sd-x" data-del-cast="${esc(m.id)}" title="Remove from this chat">×</button>
-            </span>
-          `;
-        })
-        .join('');
+      castChipsEl.style.display = 'flex';
+      if (!lw.cast.length) {
+        const hiddenHint = lw.dismissedCount > 0 ? ` (${lw.dismissedCount} hidden in List)` : '';
+        castChipsEl.innerHTML = `<span class="sd-sub">${
+          lw.autoDetectNpcs
+            ? `Auto-Read scans this chat as you play${hiddenHint}. Tap <b>List</b> to inspect or <b>+ Add</b> to pin.`
+            : `No NPCs saved yet${hiddenHint}. Tap <b>+ Add</b> to pin one here.`
+        }</span>`;
+      } else {
+        castChipsEl.innerHTML = lw.cast
+          .map((m) => {
+            const stLabel = m.status === 'active' ? 'In Play' : m.status === 'offscreen' ? 'Off' : 'Muted';
+            const autoTag = m.source === 'auto' ? `<span class="sd-auto-tag">AUTO</span>` : '';
+            const tip = m.source === 'auto'
+              ? `${m.name} (${m.cue || 'auto-read'}) — tap to cycle or open List to edit`
+              : `${m.tie || m.name} — tap to cycle In Play / Off / Muted`;
+            return `
+              <span class="sd-cast-chip ${m.status}" role="button" tabindex="0" data-cycle-cast="${esc(m.id)}" title="${esc(tip)}">
+                <span>${esc(m.name)}</span>
+                ${autoTag}
+                <span class="sd-cast-state">${stLabel}</span>
+                <button type="button" class="sd-x" data-del-cast="${esc(m.id)}" title="Remove from this chat">×</button>
+              </span>
+            `;
+          })
+          .join('');
+      }
     }
   }
 
@@ -1951,6 +2183,7 @@ export function setup(ctx) {
   }
 
   function applyStateResponse(res) {
+    if (res && typeof res.rescanNote === 'string') rescanNote = res.rescanNote;
     if (res && res.state) mergeIncomingState(res.state);
     if (res && typeof res.preview === 'string') preview = res.preview;
     syncAll();
@@ -2040,7 +2273,10 @@ export function setup(ctx) {
     const name = castNameEl.value.trim();
     if (!name) return;
     const tie = castTieEl.value.trim();
-    const status = castStatusEl.value === 'active' ? 'active' : 'offscreen';
+    const status =
+      castStatusEl.value === 'active' || castStatusEl.value === 'muted'
+        ? castStatusEl.value
+        : 'offscreen';
     void rpc('sd_add_cast', { name, tie, status })
       .then((res) => {
         castNameEl.value = '';
@@ -2050,6 +2286,24 @@ export function setup(ctx) {
         applyStateResponse(res);
       })
       .catch((err) => handleRpcError('sd_add_cast', err));
+  }
+
+  function submitEditCast(id) {
+    const nameInput = overlay.querySelector('#sd_edit_name');
+    const tieInput = overlay.querySelector('#sd_edit_tie');
+    const statusInput = overlay.querySelector('#sd_edit_status');
+    const name = nameInput ? nameInput.value.trim() : '';
+    if (!name) {
+      if (nameInput) nameInput.focus();
+      return;
+    }
+    const tie = tieInput ? tieInput.value.trim() : '';
+    const status = statusInput ? statusInput.value : 'offscreen';
+    editingCastId = null;
+    rescanNote = '';
+    void rpc('sd_edit_cast', { id, name, tie, status })
+      .then(applyStateResponse)
+      .catch((err) => handleRpcError('sd_edit_cast', err));
   }
 
   overlay.addEventListener('click', (e) => {
@@ -2067,10 +2321,7 @@ export function setup(ctx) {
     }
 
     const paceBtn = target?.closest?.('[data-pace]');
-    if (paceBtn) {
-      void pushLivingWorld({ intervalMode: 'auto' });
-      return;
-    }
+    if (paceBtn) { void pushLivingWorld({ intervalMode: 'auto' }); return; }
 
     const intervalBtn = target?.closest?.('[data-interval]');
     if (intervalBtn) {
@@ -2080,8 +2331,32 @@ export function setup(ctx) {
     }
 
     const forceKindBtn = target?.closest?.('[data-force-kind]');
-    if (forceKindBtn) {
-      void pushForcePulse(forceKindBtn.dataset.forceKind);
+    if (forceKindBtn) { void pushForcePulse(forceKindBtn.dataset.forceKind); return; }
+
+    const saveEditBtn = target?.closest?.('[data-save-edit]');
+    if (saveEditBtn) {
+      e.stopPropagation();
+      submitEditCast(saveEditBtn.dataset.saveEdit);
+      return;
+    }
+
+    const editCastBtn = target?.closest?.('[data-edit-cast]');
+    if (editCastBtn) {
+      e.stopPropagation();
+      const id = editCastBtn.dataset.editCast;
+      editingCastId = editingCastId === id ? null : id;
+      syncPulseUI();
+      if (editingCastId) overlay.querySelector('#sd_edit_name')?.focus?.();
+      return;
+    }
+
+    const restoreOneBtn = target?.closest?.('[data-restore-one]');
+    if (restoreOneBtn) {
+      const name = restoreOneBtn.dataset.restoreOne;
+      rescanNote = '';
+      void rpc('sd_restore_one_dismissed', { name })
+        .then(applyStateResponse)
+        .catch((err) => handleRpcError('sd_restore_one_dismissed', err));
       return;
     }
 
@@ -2090,9 +2365,14 @@ export function setup(ctx) {
       e.stopPropagation();
       const id = delCastBtn.dataset.delCast;
       const targetEntry = state.livingWorld.cast.find((m) => m.id === id);
+      if (editingCastId === id) editingCastId = null;
       state.livingWorld.cast = state.livingWorld.cast.filter((m) => m.id !== id);
       if (targetEntry && targetEntry.source === 'auto') {
-        state.livingWorld.dismissedCount = (state.livingWorld.dismissedCount || 0) + 1;
+        const low = targetEntry.name.toLowerCase();
+        if (!state.livingWorld.dismissedNames.includes(low)) {
+          state.livingWorld.dismissedNames = [...state.livingWorld.dismissedNames, low];
+          state.livingWorld.dismissedCount = state.livingWorld.dismissedNames.length;
+        }
       }
       syncAll();
       void rpc('sd_del_cast', { id }).then(applyStateResponse).catch((err) => handleRpcError('sd_del_cast', err));
@@ -2129,16 +2409,10 @@ export function setup(ctx) {
     }
 
     const modeBtn = target?.closest?.('[data-mode]');
-    if (modeBtn) {
-      void pushDials({ sticky: modeBtn.dataset.mode === 'sticky' });
-      return;
-    }
+    if (modeBtn) { void pushDials({ sticky: modeBtn.dataset.mode === 'sticky' }); return; }
 
     const levelBtn = target?.closest?.('[data-level]');
-    if (levelBtn) {
-      void pushAntiSlop({ level: levelBtn.dataset.level, enabled: true });
-      return;
-    }
+    if (levelBtn) { void pushAntiSlop({ level: levelBtn.dataset.level, enabled: true }); return; }
 
     const rmBanBtn = target?.closest?.('[data-rm-ban]');
     if (rmBanBtn) {
@@ -2189,12 +2463,35 @@ export function setup(ctx) {
       void pushLivingWorld({ autoDetectNpcs: !state.livingWorld.autoDetectNpcs });
     } else if (act === 'toggleIncludeCast') {
       void pushLivingWorld({ includeCast: !state.livingWorld.includeCast });
+    } else if (act === 'toggleNpcList') {
+      showNpcList = !showNpcList;
+      if (showNpcList) showCastForm = false;
+      else editingCastId = null;
+      syncPulseUI();
+      if (showNpcList) {
+        npcPanelEl?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      }
+    } else if (act === 'cancelEditCast') {
+      editingCastId = null;
+      syncPulseUI();
+    } else if (act === 'rescanNpcs') {
+      rescanNote = 'Scanning…';
+      syncPulseUI();
+      void rpc('sd_rescan_npcs').then(applyStateResponse).catch((err) => {
+        rescanNote = '';
+        handleRpcError('sd_rescan_npcs', err);
+      });
     } else if (act === 'resetDismissed') {
+      rescanNote = '';
       void rpc('sd_reset_dismissed').then(applyStateResponse).catch((err) => handleRpcError('sd_reset_dismissed', err));
     } else if (act === 'forcePulse') {
       void pushForcePulse(null);
     } else if (act === 'toggleCastForm') {
       showCastForm = !showCastForm;
+      if (showCastForm) {
+        showNpcList = false;
+        editingCastId = null;
+      }
       syncPulseUI();
       if (showCastForm) castNameEl.focus();
     } else if (act === 'saveCast') {
@@ -2231,6 +2528,16 @@ export function setup(ctx) {
     } else if (act === 'togglePreview') {
       showPreview = !showPreview;
       syncPreviewAndFooter();
+    }
+  });
+
+  overlay.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && editingCastId) {
+      const el = e.target;
+      if (el && (el.id === 'sd_edit_name' || el.id === 'sd_edit_tie')) {
+        e.preventDefault();
+        submitEditCast(editingCastId);
+      }
     }
   });
 
