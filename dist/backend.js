@@ -1,29 +1,37 @@
 /**
- * Silent Director v1.3.2 — Lumiverse Spindle Backend (dist/backend.js)
+ * Silent Director v1.3.3 — Lumiverse Spindle Backend (dist/backend.js)
  *
- * Release v1.3.2:
- * - Version-matched pair with frontend v1.3.2 (tap & Liquid Glass compositor fix).
- *
- * Hotfix v1.3.1:
- * - Fixes misplaced `themePrefs: { ...st.themePrefs }` inside `getStateSync()` (where `st` was still
- *   undefined), moving it to `serializeState()` and guarding `ensureState()`/`persistDirectorPrefs()`.
- *
- * Updates in v1.3.0:
+ * Release v1.3.3 (Clean Rollback to v1.2.8 Base):
+ * - Removes all theme switching code cleanly; returns to proven v1.2.8 state.
  * - Auto-excludes `{{user}}` (e.g. `Rei`) as well as `{{char}}` & aliases (e.g. `Ghost`):
- *   - Scans ALL system messages (up to 12 × 12k chars) for `<persona>`/`<user_persona>`/`<user>`/
- *     `<character>`/`<character_card>` wrapper tags, `Character Card:` blocks, scoped headers
- *     (`User Persona:`, `Persona:`, `User:`, `Character Name:`), and anchored `First "Nick" Last`
- *     or `Callsign:`/`Alias:` lines (case-sensitive token capture so lowercase prose never leaks).
- *   - Detects `{{user}}` directly from `role === 'user'` messages (`msg.name`, speaker tags, and
- *     3rd-person dialogue attribution like `"..." Rei said` when not an assistant speaker header).
- *   - Prunes auto entries matching `{{char}}`/`{{user}}` and displays both in `scanStatus`.
- * - Centers NPC evidence snippets directly on the matched name (prevents off-center snippets).
- * - Adds theme persistence (`theme`, `clarity`, `accent`) in `director_prefs.json` + `sd_set_theme` RPC.
+ *   - Scans up to 12 system messages (12k chars each) for `<persona>`, `<user_persona>`, `<user_profile>`,
+ *     `<user_info>`, `<about_user>`, `<user>`, `<character>`, `<character_card>`, `<char>` blocks,
+ *     `Character Card:` sections, scoped headers, and inline patterns like `User's name is X` / `{{user}} is X`.
+ *   - When explicit sources don't yield `{{user}}`, checks `role === 'user'` messages (`msg.name`, tags,
+ *     speaker headers, and 3rd-person dialogue tags like `"..." Rei said`, skipping assistant speakers).
+ *   - Always excludes user/char aliases safely and exposes `mainUser` in `scanStatus`.
+ * - Centers NPC evidence snippets directly on the matched name.
+ *
+ * Hotfix v1.2.8:
+ * - Moves `if (st.sticky) await persistDirectorPrefs(st, userId);` from `sd_add_custom_dial` to
+ *   `sd_del_custom_dial` so deleting an active sticky custom template updates `director_prefs.json` immediately.
+ *
+ * Updates in v1.2.7:
+ * - Full state persistence: adds `director_prefs.json` in `spindle.userStorage` so `sticky`
+ *   (plus locked `activeDials` & `whisper` while Sticky is ON) survive reloads/restarts.
+ * - Sanitizes saved `autoByChat` on load (`Example Text`, stopwords, etc.) and auto-cleans
+ *   `living_world.json` if stale junk entries from older versions were present.
+ * - Strengthens `{{char}}` alias/callsign exclusion (scans first 3 system messages up to 4k
+ *   chars each for `Alias:`/`Callsign:`/`Codename:`/`Nickname:`/`AKA:` plus quoted nicknames
+ *   like `Simon "Ghost" Riley`), and prunes non-locked `auto` matches that belong to `{{char}}`.
+ * - Enforces `worldEnabled` cleanly across `buildDirective` (blocks Scene Cast, Quiet Hold,
+ *   and auto pulses completely when World Pulse is turned OFF).
+ * - Deduplicates `EXCLUDED_STOPWORDS` and removes stale redundancy.
  *
  * Operator-scoped safe: isolates state per `userId` and replies with `frontendSessionId`.
  */
 
-const BACKEND_VERSION = '1.3.2';
+const BACKEND_VERSION = '1.3.3';
 
 const DIALS = [
   // Living-World Dials (4)
@@ -120,10 +128,7 @@ const SCENE_LABELS = {
   neutral: 'Neutral',
 };
 
-const VALID_THEMES = new Set(['glass', 'plum', 'dark', 'amoled', 'rose', 'ice']);
-const VALID_CLARITIES = new Set(['clear', 'frosted', 'solid']);
-const GENERIC_USER_NAMES = new Set(['user','human','you','player','persona','anon','anonymous','me','self','assistant','system','bot','char','character','ai']);
-const DEFAULT_THEME_PREFS = { theme: 'glass', clarity: 'frosted', accent: '' };
+const GENERIC_USER_NAMES = new Set(['user','human','you','player','persona','anon','anonymous','me','self','assistant','system','bot','char','character','ai','narrator']);
 
 const DEFAULT_ANTISLOP = {
   enabled: false,
@@ -254,7 +259,6 @@ function getStateSync(userId) {
       whisper: '',
       sticky: false,
       antiSlop: { ...DEFAULT_ANTISLOP, customBans: [] },
-      themePrefs: { ...DEFAULT_THEME_PREFS },
       customDials: [],
       livingWorld: {
         ...DEFAULT_LIVING_WORLD,
@@ -535,9 +539,6 @@ function getCombinedCast(lw, chatKey) {
 
 async function ensureState(userId) {
   const st = getStateSync(userId);
-  if (!st.themePrefs || typeof st.themePrefs !== 'object') {
-    st.themePrefs = { ...DEFAULT_THEME_PREFS };
-  }
   if (st.loadedStorage) return st;
 
   const uOpt = userId ? { userId } : {};
@@ -605,22 +606,17 @@ async function ensureState(userId) {
       st.sticky = Boolean(savedPrefs.sticky);
       if (st.sticky) {
         const customIds = new Set(st.customDials.map((d) => d.id));
-        st.activeDials = Array.from(
-          new Set(
-            (Array.isArray(savedPrefs.activeDials) ? savedPrefs.activeDials : [])
-              .map(String)
-              .filter((id) => DIAL_MAP.has(id) || customIds.has(id)),
-          ),
-        );
+        st.activeDials = Array.isArray(savedPrefs.activeDials)
+          ? Array.from(
+              new Set(
+                savedPrefs.activeDials
+                  .map(String)
+                  .filter((id) => DIAL_MAP.has(id) || customIds.has(id)),
+              ),
+            )
+          : [];
         st.whisper = typeof savedPrefs.whisper === 'string' ? savedPrefs.whisper.slice(0, 280) : '';
       }
-      st.themePrefs = {
-        theme: VALID_THEMES.has(savedPrefs.theme) ? savedPrefs.theme : 'glass',
-        clarity: VALID_CLARITIES.has(savedPrefs.clarity) ? savedPrefs.clarity : 'frosted',
-        accent: /^#[0-9a-fA-F]{6}$/.test(String(savedPrefs.accent || '').trim())
-          ? String(savedPrefs.accent).trim().toLowerCase()
-          : '',
-      };
     }
 
     // Purge stale invalid `auto` entries saved by older versions (e.g. `Example Text`, stopwords)
@@ -663,15 +659,9 @@ async function persistLivingWorld(livingWorld, userId, keepChatKey) {
 
 async function persistDirectorPrefs(st, userId) {
   const uOpt = userId ? { userId } : {};
-  const tp = st.themePrefs || DEFAULT_THEME_PREFS;
-  const payload = {
-    sticky: Boolean(st.sticky),
-    activeDials: st.sticky ? [...st.activeDials] : [],
-    whisper: st.sticky ? st.whisper : '',
-    theme: VALID_THEMES.has(tp.theme) ? tp.theme : 'glass',
-    clarity: VALID_CLARITIES.has(tp.clarity) ? tp.clarity : 'frosted',
-    accent: tp.accent || '',
-  };
+  const payload = st.sticky
+    ? { sticky: true, activeDials: [...st.activeDials], whisper: st.whisper }
+    : { sticky: false, activeDials: [], whisper: '' };
   await spindle.userStorage.setJson('director_prefs.json', payload, { ...uOpt }).catch(() => {});
 }
 
@@ -793,18 +783,27 @@ function extractAnchoredAliases(text, targetSet, anchorTokens) {
       if (!EXCLUDED_STOPWORDS.has(nick) && !GENERIC_USER_NAMES.has(nick)) targetSet.add(nick);
     }
   }
-  // Matches case-sensitive `Callsign: Ghost`, `- **Alias:** "Ghost"`, `AKA: Ghost` when anchor is present in block
+  // Matches case-sensitive `Callsign: Ghost`, `- **Alias:** "Ghost"`, `AKA: Ghost` when anchor is in the block
   let hasAnchor = false;
   const lowTxt = text.toLowerCase();
   for (const tok of anchorTokens) {
     if (tok.length >= 3 && lowTxt.includes(tok)) { hasAnchor = true; break; }
   }
   if (!hasAnchor) return;
-  const reCallsignLine = /^[ \t]*(?:[-*•]\s*)?\*{0,2}(?:[Cc]all\s*[Ss]ign|[Cc]ode\s*[Nn]ame|[Nn]ick\s*[Nn]ame|[Aa]lias(?:es)?|[Aa]\.?[Kk]\.?[Aa]\.?|[Gg]oes [Bb]y|[Kk]nown [Aa]s)\*{0,2}\s*[:=\-]\s*["“'‘]?([A-Z][A-Za-z]{2,18})["”'’]?/gm;
+  const reCallsignLine = /^[ \t]*(?:[-*•]\s*)?\*{0,2}(?:[Cc]all\s*[Ss]ign|[Cc]ode\s*[Nn]ame|[Nn]ick\s*[Nn]ame|[Aa]lias(?:es)?|[Aa]\.?[Kk]\.?[Aa]\.?|[Gg]oes [Bb]y|[Kk]nown [Aa]s)\*{0,2}\s*[:=\-]\s*\*{0,2}\s*["“'‘]?([A-Z][A-Za-z]{2,18})["”'’]?/gm;
   for (const m of text.matchAll(reCallsignLine)) {
     const tok = (m[1] || '').toLowerCase();
     if (tok && !EXCLUDED_STOPWORDS.has(tok) && !GENERIC_USER_NAMES.has(tok)) targetSet.add(tok);
   }
+}
+
+function cleanIdentityValue(raw) {
+  return String(raw || '')
+    .replace(/\*+/g, '')
+    .replace(/\{\{(?:user|char)\}\}/gi, '')
+    .replace(/\((?:user|persona|char|character|player)\)/gi, '')
+    .replace(/^\s*["“'‘]|["”'’]\s*$/g, '')
+    .trim();
 }
 
 function detectIdentitiesAndExcluded(messages, context) {
@@ -845,11 +844,12 @@ function detectIdentitiesAndExcluded(messages, context) {
   const sysMsgs = msgs
     .filter((m) => m && String(m.role || '').toLowerCase() === 'system')
     .slice(0, 12);
-  const reWrapper = /<(persona|user_persona|user_profile|user|character|char_profile|character_card|char)\b[^>]*>([\s\S]*?)<\/\1>/gi;
-  const reBlockName = /^[ \t]*(?:[-*•]\s*)?\*{0,2}(?:full\s*name|name|persona)\*{0,2}\s*:\s*([^\n]{1,64})$/gim;
+  const reWrapper = /<(persona|user_persona|user_profile|user_info|about_user|user|character|char_profile|character_card|char)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+  const reBlockName = /^[ \t]*(?:[-*•]\s*)?\*{0,2}(?:full\s*name|name|persona)\*{0,2}\s*:\s*\*{0,2}\s*([^\n]{1,64})$/gim;
   const reCardBlock = /^[ \t]*\*{0,2}character\s+(?:card|profile|sheet|info)\*{0,2}\s*:?/im;
-  const reUserHeader = /^[ \t]*(?:[-*•]\s*)?\*{0,2}(?:user\s*persona|user\s*name|persona\s*name|player\s*name|persona|user)\*{0,2}\s*:\s*([^\n]{1,64})$/gim;
-  const reCharHeader = /^[ \t]*(?:[-*•]\s*)?\*{0,2}(?:character(?:\s*name)?|main\s*character)\*{0,2}\s*:\s*([^\n]{1,64})$/gim;
+  const reUserHeader = /^[ \t]*(?:\[)?(?:[-*•]\s*)?\*{0,2}(?:user\s*persona|user\s*name|persona\s*name|player\s*name|persona|user)\*{0,2}\s*[:=]\s*\*{0,2}\s*([^\]\n]{1,64})\]?$/gim;
+  const reCharHeader = /^[ \t]*(?:\[)?(?:[-*•]\s*)?\*{0,2}(?:character(?:\s*name)?|main\s*character)\*{0,2}\s*[:=]\s*\*{0,2}\s*([^\]\n]{1,64})\]?$/gim;
+  const reUserInline = /(?:[Uu]ser(?:['’]s)?\s+name\s+is|[Uu]ser\s+is\s+named|[Pp]ersona(?:['’]s)?\s+name\s+is|[Tt]he\s+user\s+is|[Pp]layer(?:['’]s)?\s+name\s+is|\{\{user\}\}\s*(?:is|=|:))\s+["“'‘]?([A-Z][A-Za-z]{1,20}(?:\s+[A-Z][A-Za-z]{1,20})?)["”'’]?/g;
   const reYouAre = /\b(?:You are|Roleplay as|Playing as)\s+([A-Z][A-Za-z"'\s-]{1,42}?)(?:,|\.|\n|—|–|\s+a\s+|\s+an\s+|\s+the\s+)/;
 
   for (const sm of sysMsgs) {
@@ -860,15 +860,35 @@ function detectIdentitiesAndExcluded(messages, context) {
     for (const wm of sysText.matchAll(reWrapper)) {
       const tag = (wm[1] || '').toLowerCase();
       const body = (wm[2] || '').slice(0, 4000);
+      const isUserTag =
+        tag === 'persona' ||
+        tag === 'user_persona' ||
+        tag === 'user_profile' ||
+        tag === 'user_info' ||
+        tag === 'about_user' ||
+        tag === 'user';
       reBlockName.lastIndex = 0;
       const nm = reBlockName.exec(body);
       if (nm) {
-        const cleanVal = nm[1].replace(/\*+/g, '').replace(/\{\{(?:user|char)\}\}/gi, '').trim();
-        addNameTokens(excluded, cleanVal);
-        if (tag === 'persona' || tag === 'user_persona' || tag === 'user_profile' || tag === 'user') {
-          if (!mainUser && cleanVal) mainUser = cleanVal.slice(0, 48);
-        } else if (!mainChar && cleanVal) {
-          mainChar = cleanVal.slice(0, 48);
+        const cleanVal = cleanIdentityValue(nm[1]);
+        if (cleanVal && !GENERIC_USER_NAMES.has(cleanVal.toLowerCase())) {
+          addNameTokens(excluded, cleanVal);
+          if (isUserTag) {
+            if (!mainUser) mainUser = cleanVal.slice(0, 48);
+          } else if (!mainChar) {
+            mainChar = cleanVal.slice(0, 48);
+          }
+        }
+      }
+      // Also catch inline `Rei is a ...` inside a short <persona> tag body
+      if (isUserTag && !mainUser) {
+        const firstWordM = body.trim().match(/^([A-Z][a-z]{1,18}(?:\s+[A-Z][a-z]{1,18})?)\s+(?:is|are|has|was)\b/);
+        if (firstWordM) {
+          const cleanVal = cleanIdentityValue(firstWordM[1]);
+          if (cleanVal && !GENERIC_USER_NAMES.has(cleanVal.toLowerCase()) && !EXCLUDED_STOPWORDS.has(cleanVal.toLowerCase())) {
+            addNameTokens(excluded, cleanVal);
+            mainUser = cleanVal.slice(0, 48);
+          }
         }
       }
     }
@@ -877,7 +897,7 @@ function detectIdentitiesAndExcluded(messages, context) {
       reBlockName.lastIndex = 0;
       const cm = reBlockName.exec(sysText);
       if (cm) {
-        const cleanVal = cm[1].replace(/\*+/g, '').trim();
+        const cleanVal = cleanIdentityValue(cm[1]);
         addNameTokens(excluded, cleanVal);
         if (!mainChar && cleanVal) mainChar = cleanVal.slice(0, 48);
       }
@@ -885,23 +905,35 @@ function detectIdentitiesAndExcluded(messages, context) {
 
     reUserHeader.lastIndex = 0;
     for (const um of sysText.matchAll(reUserHeader)) {
-      const cleanVal = um[1].replace(/\*+/g, '').replace(/\{\{(?:user|char)\}\}/gi, '').trim();
+      const cleanVal = cleanIdentityValue(um[1]);
       if (!cleanVal || GENERIC_USER_NAMES.has(cleanVal.toLowerCase())) continue;
+      // Ignore prose sentences after `User:` (e.g. "User: always respond in third person")
+      if (cleanVal.split(/\s+/).length > 3) continue;
+      if (!/^[A-Z]/.test(cleanVal)) continue;
+      addNameTokens(excluded, cleanVal);
+      if (!mainUser) mainUser = cleanVal.slice(0, 48);
+    }
+
+    reUserInline.lastIndex = 0;
+    for (const uim of sysText.matchAll(reUserInline)) {
+      const cleanVal = cleanIdentityValue(uim[1]);
+      if (!cleanVal || GENERIC_USER_NAMES.has(cleanVal.toLowerCase()) || EXCLUDED_STOPWORDS.has(cleanVal.toLowerCase())) continue;
       addNameTokens(excluded, cleanVal);
       if (!mainUser) mainUser = cleanVal.slice(0, 48);
     }
 
     reCharHeader.lastIndex = 0;
     for (const chm of sysText.matchAll(reCharHeader)) {
-      const cleanVal = chm[1].replace(/\*+/g, '').replace(/\{\{(?:user|char)\}\}/gi, '').trim();
-      if (!cleanVal || GENERIC_USER_NAMES.has(cleanVal.toLowerCase())) continue;
+      const cleanVal = cleanIdentityValue(chm[1]);
+      if (!cleanVal || GENERIC_USER_NAMES.has(cleanVal.toLowerCase()) || cleanVal.split(/\s+/).length > 3) continue;
+      if (!/^[A-Z]/.test(cleanVal)) continue;
       addNameTokens(excluded, cleanVal);
       if (!mainChar) mainChar = cleanVal.slice(0, 48);
     }
 
     const ym = sysText.match(reYouAre);
     if (ym) {
-      const cleanVal = ym[1].replace(/\*+/g, '').trim();
+      const cleanVal = cleanIdentityValue(ym[1]);
       if (cleanVal && !GENERIC_USER_NAMES.has(cleanVal.toLowerCase()) && !/^creative\b/i.test(cleanVal)) {
         addNameTokens(excluded, cleanVal);
         if (!mainChar && cleanVal.split(/\s+/).length <= 3) mainChar = cleanVal.slice(0, 48);
@@ -928,7 +960,9 @@ function detectIdentitiesAndExcluded(messages, context) {
     }
   }
 
-  // Heuristic {{user}} detection from `role === 'user'` messages (skips any bot speaker header tokens!)
+  // Explicit `role === 'user'` metadata (`msg.name`, XML speaker attrs, `Name:` headers) ALWAYS identify {{user}}
+  // Dialogue-tag heuristic (`"..." Rei said`) runs ONLY if explicit sources didn't already find {{user}},
+  // so NPCs mentioned in user messages are never misclassified as {{user}}!
   const reUserSaidBefore = /["”][^"”]{1,180}["”]\s*,?\s*([A-Z][a-z]{2,14})\s+(?:said|asked|replied|muttered|whispered|laughed|chuckled|smirked|scoffed|teased|added|called|yelled|shouted|sighed|hummed|grinned|snapped|breathed|answered|chimed)\b/g;
   const reUserSaidAfter = /["”][^"”]{1,180}["”]\s*,?\s*(?:said|asked|replied|muttered|whispered|laughed|chuckled|smirked|scoffed|teased|added|called|yelled|shouted|sighed|hummed|grinned|snapped)\s+([A-Z][a-z]{2,14})\b/g;
   const reUserHdr = /^([A-Z][a-z]{2,14}(?:\s+[A-Z][a-z]{2,14})?)\s*:\s*\S/gm;
@@ -963,23 +997,49 @@ function detectIdentitiesAndExcluded(messages, context) {
         if (!mainUser) mainUser = cand.slice(0, 48);
       }
     }
-    reUserSaidBefore.lastIndex = 0;
-    for (const sm of uLines.matchAll(reUserSaidBefore)) {
-      const cand = sm[1];
-      const low = cand.toLowerCase();
-      if (!EXCLUDED_STOPWORDS.has(low) && !botTokens.has(low) && !GENERIC_USER_NAMES.has(low)) {
-        excluded.add(low);
-        if (!mainUser) mainUser = cand;
+  }
+
+  // Fallback dialogue-tag heuristic on `role === 'user'` messages ONLY when mainUser is still blank
+  if (!mainUser) {
+    const userVerbCounts = new Map();
+    for (const m of msgs) {
+      if (!m || String(m.role || '').toLowerCase() !== 'user') continue;
+      const uLines = stripToScanLines(stripMetaBlocks(extractMessageText(m)));
+      if (!uLines) continue;
+      reUserSaidBefore.lastIndex = 0;
+      for (const sm of uLines.matchAll(reUserSaidBefore)) {
+        const cand = sm[1];
+        const low = cand.toLowerCase();
+        if (!EXCLUDED_STOPWORDS.has(low) && !botTokens.has(low) && !GENERIC_USER_NAMES.has(low)) {
+          userVerbCounts.set(cand, (userVerbCounts.get(cand) || 0) + 1);
+        }
+      }
+      reUserSaidAfter.lastIndex = 0;
+      for (const sm2 of uLines.matchAll(reUserSaidAfter)) {
+        const cand = sm2[1];
+        const low = cand.toLowerCase();
+        if (!EXCLUDED_STOPWORDS.has(low) && !botTokens.has(low) && !GENERIC_USER_NAMES.has(low)) {
+          userVerbCounts.set(cand, (userVerbCounts.get(cand) || 0) + 1);
+        }
       }
     }
-    reUserSaidAfter.lastIndex = 0;
-    for (const sm2 of uLines.matchAll(reUserSaidAfter)) {
-      const cand = sm2[1];
-      const low = cand.toLowerCase();
-      if (!EXCLUDED_STOPWORDS.has(low) && !botTokens.has(low) && !GENERIC_USER_NAMES.has(low)) {
-        excluded.add(low);
-        if (!mainUser) mainUser = cand;
-      }
+    let bestUser = '';
+    let bestCount = 0;
+    for (const [nm, cnt] of userVerbCounts.entries()) {
+      if (cnt > bestCount) { bestUser = nm; bestCount = cnt; }
+    }
+    if (bestUser) {
+      mainUser = bestUser;
+      addNameTokens(excluded, bestUser);
+    }
+  }
+
+  // Also grab {{user}} aliases anchored to mainUser
+  if (mainUser) {
+    const userAnchor = new Set();
+    addNameTokens(userAnchor, mainUser);
+    for (const sm of sysMsgs) {
+      extractAnchoredAliases(extractMessageText(sm).slice(0, 12000), excluded, userAnchor);
     }
   }
 
@@ -1668,7 +1728,6 @@ function serializeState(st, chatKey) {
       level: st.antiSlop.level,
       customBans: [...st.antiSlop.customBans],
     },
-    themePrefs: { ...(st.themePrefs || DEFAULT_THEME_PREFS) },
     livingWorld: {
       worldEnabled: lw.worldEnabled,
       autoPulse: lw.autoPulse,
@@ -2233,23 +2292,6 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
           preview: buildPreview(st, ck),
           rescanNote: `Scanned ${t.cachedTexts.length} msgs (${t.lastScanChars >= 1000 ? (t.lastScanChars / 1000).toFixed(1) + 'k' : t.lastScanChars} chars) · ${count} auto NPC${count === 1 ? '' : 's'} shown.`,
         });
-        break;
-      }
-
-      case 'sd_set_theme': {
-        const raw = payload.themePrefs || {};
-        st.themePrefs = {
-          theme: VALID_THEMES.has(raw.theme) ? raw.theme : st.themePrefs.theme,
-          clarity: VALID_CLARITIES.has(raw.clarity) ? raw.clarity : st.themePrefs.clarity,
-          accent:
-            raw.accent === ''
-              ? ''
-              : /^#[0-9a-fA-F]{6}$/.test(String(raw.accent || '').trim())
-                ? String(raw.accent).trim().toLowerCase()
-                : st.themePrefs.accent,
-        };
-        await persistDirectorPrefs(st, userId);
-        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
 
