@@ -1,18 +1,22 @@
 /**
- * Silent Director v1.2.1 — Lumiverse Spindle Backend (dist/backend.js)
+ * Silent Director v1.2.2 — Lumiverse Spindle Backend (dist/backend.js)
  *
- * 1. Client-side Living-World Pulse Clock (0 extra API calls):
- *    Auto-rotates Voices -> Text/Call -> Let's Go -> NPC Talk,
- *    with Bedroom / Quiet Mode so private scenes stay intact.
- * 2. Recurring NPC Cast (`living_world.json` in `spindle.userStorage`):
- *    Toggle recurring ties between In Play (active), Off-Screen, and Muted.
- * 3. One-Turn / Sticky Dials (4 Living-World + 6 Pacing/Tone) + Custom Templates + Secret Whisper.
- * 4. Persistent Anti-Slop Shield (`antislop.json` in `spindle.userStorage`).
+ * New in v1.2.2:
+ * 1. Per-chat exclusive NPCs (`castByChat`, `autoByChat`, `dismissedByChat` in `living_world.json`)
+ *    so NPCs pinned or auto-read in one chat never bleed into another chat.
+ * 2. Automatic NPC reader (0 extra API calls): scans recent non-system chat messages for
+ *    recurring named people (phone/text cues, dialogue tags, social mentions), skipping
+ *    {{char}}, {{user}}, stopwords, and names you dismiss with `×`.
+ * 3. True Bedroom / Quiet Mode: when ON during detected bedroom/sleep/intimate/shower scenes,
+ *    pauses ALL auto beats and omits Scene Cast so no calls, texts, knocks, or NPCs interrupt.
+ * 4. Smart World Dice (`intervalMode: 'auto' | 'fixed'`): reads the scene (`public`, `transit`,
+ *    `idle`, `neutral`, `quiet`) and throws weighted dice with an anti-repeat dampener instead
+ *    of forcing a rigid loop or manual button clicks. Manual card taps remain optional overrides.
  *
  * Operator-scoped safe: isolates state per `userId` and replies with `frontendSessionId`.
  */
 
-const BACKEND_VERSION = '1.2.1';
+const BACKEND_VERSION = '1.2.2';
 
 const DIALS = [
   // Living-World Dials (4)
@@ -101,6 +105,14 @@ const PULSE_LABELS = {
   npc_char: 'NPC Talk',
 };
 
+const SCENE_LABELS = {
+  quiet: 'Bedroom · Hold',
+  public: 'Public',
+  transit: 'Transit',
+  idle: 'Hangout',
+  neutral: 'Neutral',
+};
+
 const DEFAULT_ANTISLOP = {
   enabled: false,
   level: 'light',
@@ -109,18 +121,44 @@ const DEFAULT_ANTISLOP = {
 
 const DEFAULT_LIVING_WORLD = {
   autoPulse: true,
+  intervalMode: 'auto', // 'auto' (dice pacing) | 'fixed' (every N replies)
   interval: 4,
   quietGuard: true,
   includeCast: true,
-  pulseQueue: ['voices', 'contact', 'pivot', 'npc_char'],
-  cast: [],
+  autoDetectNpcs: true,
+  castByChat: {},
+  autoByChat: {},
+  dismissedByChat: {},
+  chatMeta: {},
 };
 
+const MAX_CHATS_STORED = 24;
+const MAX_MANUAL_PER_CHAT = 12;
+const MAX_AUTO_PER_CHAT = 6;
+
 const QUIET_SCENE_RE =
-  /\b(?:asleep|half-asleep|doz(?:e|ing|ed)|nap(?:ping)?|back to sleep|go to sleep|bedroom|under the (?:covers|blanket|sheets)|cuddle(?:s|d|ing)?|shower|bath(?:room)?|undress(?:ed|ing)?|naked|shirtless|tangled|mattress|pillow|curtains? drawn|locked door|private room|in bed|into bed)\b/gi;
+  /\b(?:asleep|half-asleep|sleepy|falling asleep|go(?:ing)? (?:back )?to sleep|doz(?:e|ing|ed)|nap(?:ping)?|bedroom|under the (?:covers|blanket|sheets)|between the sheets|cuddle(?:s|d|ing)?|kiss(?:ed|es|ing)?|mak(?:e|ing) out|shower(?:ing)?|bath(?:room)?|undress(?:ed|ing)?|naked|shirtless|bare chest|straddle(?:d|s|ing)?|aftercare|intimate|lingerie|boxers|tangled|mattress|pillow|curtains? drawn|locked door|private room|in bed|into bed|on the bed|his bed|her bed|my bed)\b/gi;
 
 const PUBLIC_SCENE_RE =
-  /\b(?:crowd(?:s|ed)?|street(?:s)?|sidewalk|cafe|coffee|bar|pub|restaurant|diner|hallway|corridor|lobby|market|store|shop|mall|convenience|grocery|bakery|party|club|bus|train|station|subway|plaza|park|alley|elevator|table|counter|booth|campus|office|clinic|hospital|salon|gym|beach|queue|outside|walk(?:ing|ed)?)\b/gi;
+  /\b(?:crowd(?:s|ed)?|street(?:s)?|sidewalk|cafe|coffee shop|bar|pub|restaurant|diner|lobby|market|store|shop|mall|convenience|grocery|bakery|party|club|plaza|park|booth|campus|office|clinic|hospital|salon|gym|beach|queue|counter|table next to|waiter|waitress|barista|cashier|step(?:ped)? outside|walk(?:ed|ing)? outside)\b/gi;
+
+const TRANSIT_SCENE_RE =
+  /\b(?:bus|train|station|subway|taxi|cab|uber|car|backseat|passenger seat|driver|driving|highway|road|alley|elevator|hallway|corridor|walkway|crosswalk)\b/gi;
+
+const IDLE_SCENE_RE =
+  /\b(?:quiet|silence|silent|pause|paused|bored|sigh(?:ed|s|ing)?|couch|sofa|chair|desk|kitchen|living room|waiting|still|stare(?:d|s|ing)?|nothing to do|scrolling|tv)\b/gi;
+
+const EXCLUDED_STOPWORDS = new Set([
+  'the','and','but','for','nor','yet','with','from','into','onto','over','under','about','after','before','while','when','where','which','what','whose','whom','then','than','that','this','these','those','they','them','their','there','here','were','was','are','been','being','have','has','had','does','did','will','would','could','should','shall','must','may','might','can','just','only','even','still','also','very','much','more','most','some','any','all','both','each','every','many','few','none','such','own','same','other','another','next','last','first','second','third','once','twice','again','ever','never','always','often','sometimes','usually','really','quite','maybe','perhaps','probably','okay','yeah','yes','nope','nah','hey','hello','sorry','please','thanks','thank','well','good','fine','great','nice','bad','cold','warm','hot','dark','light','soft','hard','quiet','loud','late','early','long','short','tall','small','big','old','new','dead','alive','away','back','down','out','off','now','soon','later','today','tonight','tomorrow','yesterday','morning','afternoon','evening','night','midnight','noon','rain','wind','snow','sun','moon','sky','time','life','love','hate','fear','hope','pain','hurt','god','jesus','christ','damn','hell','lord','fuck','shit','bitch',
+  'monday','tuesday','wednesday','thursday','friday','saturday','sunday',
+  'january','february','march','april','june','july','august','september','october','november','december',
+  'his','her','him','she','you','your','yours','ours','our','its','who','how','why','not','don','won','didn','isn','wasn','aren','weren',
+  'someone','somebody','anyone','anybody','everyone','everybody','nobody','nothing','something','anything','everything','somewhere','anywhere','everywhere','nowhere',
+  'man','woman','guy','girl','boy','kid','child','baby','lady','gentleman','person','people','stranger','passerby','crowd','friend','friends','coworker','neighbor','neighbour','regular','staff','boss','chief','sir','maam','miss','mrs','mr','ms','dr','doctor','nurse','waiter','waitress','barista','server','bartender','cashier','clerk','receptionist','driver','officer','guard','soldier','agent','captain','sergeant','lieutenant','major','general','colonel','mom','mother','dad','father','sister','brother','aunt','uncle','cousin','grandma','grandpa','wife','husband','partner','roommate',
+  'door','window','room','bed','bedroom','couch','sofa','chair','table','counter','booth','desk','kitchen','bath','bathroom','shower','floor','wall','ceiling','hall','hallway','lobby','stairs','elevator','roof','rooftop','street','road','alley','sidewalk','park','cafe','coffee','bar','pub','club','diner','restaurant','shop','store','market','mall','office','clinic','hospital','station','train','bus','subway','car','phone','screen','curtain','curtains','jacket','shirt','water','food','tea','beer','wine','glass','mug','cup','bag','keys','watch','hand','hands','eyes','voice','smile','breath','head','heart','mind','face','body','shoulder','arm','arms','leg','legs','hair',
+  'english','british','american','scottish','irish','welsh','russian','japanese','korean','chinese','indonesian','javanese','spanish','french','german','italian','london','tokyo','jakarta','paris','new','york','chicago','manchester','moscow','seoul',
+  'outside','inside','downstairs','upstairs','beside','behind','across','around','through','without','between','against','towards','toward','almost','already','enough','actually','finally','suddenly','slowly','quietly','softly','barely','nearly','instead','anyway','either','neither','whether','because','though','although','until','unless','since',
+]);
 
 const userStates = new Map();
 
@@ -140,10 +178,15 @@ function getStateSync(userId) {
       customDials: [],
       livingWorld: {
         ...DEFAULT_LIVING_WORLD,
-        pulseQueue: [...DEFAULT_LIVING_WORLD.pulseQueue],
-        cast: [],
+        castByChat: {},
+        autoByChat: {},
+        dismissedByChat: {},
+        chatMeta: {},
       },
       trackers: new Map(),
+      hintToChatKey: new Map(),
+      lastFrontendHint: '',
+      lastFrontendHintAt: 0,
       lastChatKey: '__default_chat__',
       loadedStorage: false,
     };
@@ -152,17 +195,123 @@ function getStateSync(userId) {
   return st;
 }
 
-function resolveChatKey(context, fallback) {
+function cleanChatId(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  return s.slice(0, 120);
+}
+
+function resolveChatKey(context, st) {
   const raw =
-    (context &&
-      (context.chatId ||
-        context.conversationId ||
-        context.chat_id ||
-        context.sessionId ||
-        context.characterName)) ||
-    fallback ||
-    '__default_chat__';
-  return String(raw).slice(0, 120);
+    context &&
+    (context.chatId ||
+      context.conversationId ||
+      context.chat_id ||
+      (context.chat && context.chat.id) ||
+      context.sessionId ||
+      context.characterId ||
+      context.characterName);
+
+  const realKey = cleanChatId(raw);
+  if (realKey) return realKey;
+  if (st.lastFrontendHint) return st.lastFrontendHint;
+  return st.lastChatKey || '__default_chat__';
+}
+
+function resolveFrontendChatKey(st, chatHintRaw) {
+  const hint = cleanChatId(chatHintRaw);
+  if (!hint) return st.lastChatKey || '__default_chat__';
+  if (st.hintToChatKey.has(hint)) return st.hintToChatKey.get(hint);
+  if (
+    st.livingWorld.castByChat[hint] ||
+    st.livingWorld.autoByChat[hint] ||
+    st.livingWorld.dismissedByChat[hint] ||
+    st.livingWorld.chatMeta[hint]
+  ) {
+    return hint;
+  }
+  return hint;
+}
+
+function touchChatMeta(st, chatKey, label) {
+  const meta = st.livingWorld.chatMeta[chatKey] || { label: '', updatedAt: 0 };
+  if (label && String(label).trim()) {
+    meta.label = String(label).trim().slice(0, 42);
+  }
+  meta.updatedAt = Date.now();
+  st.livingWorld.chatMeta[chatKey] = meta;
+}
+
+function mergeChatBucket(st, fromKey, toKey) {
+  if (!fromKey || !toKey || fromKey === toKey) return false;
+  const lw = st.livingWorld;
+  const fromManual = lw.castByChat[fromKey];
+  const fromAuto = lw.autoByChat[fromKey];
+  const fromDis = lw.dismissedByChat[fromKey];
+  if (!fromManual && !fromAuto && !fromDis) return false;
+
+  let changed = false;
+  if (Array.isArray(fromManual) && fromManual.length) {
+    const dest = Array.isArray(lw.castByChat[toKey]) ? [...lw.castByChat[toKey]] : [];
+    const seen = new Set(dest.map((m) => m.name.toLowerCase()));
+    for (const m of fromManual) {
+      if (!seen.has(m.name.toLowerCase()) && dest.length < MAX_MANUAL_PER_CHAT) {
+        dest.push(m);
+        seen.add(m.name.toLowerCase());
+      }
+    }
+    lw.castByChat[toKey] = dest;
+    delete lw.castByChat[fromKey];
+    changed = true;
+  }
+  if (Array.isArray(fromAuto) && fromAuto.length) {
+    const destA = Array.isArray(lw.autoByChat[toKey]) ? [...lw.autoByChat[toKey]] : [];
+    const seenA = new Set(destA.map((m) => m.name.toLowerCase()));
+    for (const m of fromAuto) {
+      if (!seenA.has(m.name.toLowerCase()) && destA.length < MAX_AUTO_PER_CHAT) {
+        destA.push(m);
+        seenA.add(m.name.toLowerCase());
+      }
+    }
+    lw.autoByChat[toKey] = destA;
+    delete lw.autoByChat[fromKey];
+    changed = true;
+  }
+  if (Array.isArray(fromDis) && fromDis.length) {
+    const set = new Set([...(lw.dismissedByChat[toKey] || []), ...fromDis]);
+    lw.dismissedByChat[toKey] = Array.from(set).slice(0, 60);
+    delete lw.dismissedByChat[fromKey];
+    changed = true;
+  }
+  if (lw.chatMeta[fromKey]) {
+    delete lw.chatMeta[fromKey];
+    changed = true;
+  }
+  return changed;
+}
+
+function pruneOldChats(lw, keepKey) {
+  const keys = new Set([
+    ...Object.keys(lw.castByChat || {}),
+    ...Object.keys(lw.autoByChat || {}),
+    ...Object.keys(lw.dismissedByChat || {}),
+    ...Object.keys(lw.chatMeta || {}),
+  ]);
+  if (keys.size <= MAX_CHATS_STORED) return;
+
+  const sorted = Array.from(keys)
+    .filter((k) => k !== keepKey)
+    .sort((a, b) => ((lw.chatMeta[a] && lw.chatMeta[a].updatedAt) || 0) - ((lw.chatMeta[b] && lw.chatMeta[b].updatedAt) || 0));
+
+  while (keys.size > MAX_CHATS_STORED && sorted.length) {
+    const drop = sorted.shift();
+    if ((lw.castByChat[drop] || []).length > 0) continue; // keep chats with manual pins longer
+    delete lw.castByChat[drop];
+    delete lw.autoByChat[drop];
+    delete lw.dismissedByChat[drop];
+    delete lw.chatMeta[drop];
+    keys.delete(drop);
+  }
 }
 
 function getTracker(st, chatKey) {
@@ -170,12 +319,14 @@ function getTracker(st, chatKey) {
   if (!t) {
     t = {
       turnCount: 0,
-      pulseIdx: 0,
       forcePulse: false,
       forcedKind: null,
       lastPulseKind: null,
+      lastRollReason: '',
       lastFiredTurn: -1,
       lastSceneMode: 'neutral',
+      heldByQuiet: false,
+      totalMessagesSeen: 0,
     };
     st.trackers.set(chatKey, t);
   }
@@ -188,44 +339,93 @@ function clampInterval(v) {
   return Math.max(2, Math.min(8, n));
 }
 
-function normalizePulseQueue(input) {
-  if (!Array.isArray(input)) return [...DEFAULT_LIVING_WORLD.pulseQueue];
-  const validSet = new Set(VALID_PULSE_KINDS);
-  const out = [];
-  for (const item of input) {
-    const s = String(item || '');
-    if (validSet.has(s) && out.indexOf(s) === -1) {
-      out.push(s);
-    }
-  }
-  return out.length ? out : [...DEFAULT_LIVING_WORLD.pulseQueue];
+function normalizeCastEntry(item, fallbackSource) {
+  if (!item || typeof item !== 'object') return null;
+  const name = String(item.name || '').trim().slice(0, 28);
+  if (!name) return null;
+  const tie = String(item.tie || '').trim().slice(0, 120);
+  const status =
+    item.status === 'active' || item.status === 'offscreen' || item.status === 'muted'
+      ? item.status
+      : 'offscreen';
+  const source = item.source === 'auto' ? 'auto' : fallbackSource || 'manual';
+  return {
+    id:
+      typeof item.id === 'string' && item.id.trim()
+        ? item.id.trim().slice(0, 56)
+        : `${source === 'auto' ? 'auto' : 'npc'}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    tie,
+    status,
+    source,
+    statusLocked: Boolean(item.statusLocked),
+  };
 }
 
-function normalizeCast(input) {
+function normalizeCastArray(input, fallbackSource, cap) {
   if (!Array.isArray(input)) return [];
   const out = [];
-  for (const item of input) {
-    if (!item || typeof item !== 'object') continue;
-    const raw = item;
-    const name = String(raw.name || '').trim().slice(0, 28);
-    const tie = String(raw.tie || '').trim().slice(0, 120);
-    if (!name) continue;
-    const status =
-      raw.status === 'active' || raw.status === 'offscreen' || raw.status === 'muted'
-        ? raw.status
-        : 'offscreen';
-    out.push({
-      id:
-        typeof raw.id === 'string' && raw.id.trim()
-          ? raw.id.trim().slice(0, 48)
-          : `npc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name,
-      tie,
-      status,
-    });
-    if (out.length >= 12) break;
+  const seen = new Set();
+  for (const raw of input) {
+    const entry = normalizeCastEntry(raw, fallbackSource);
+    if (!entry) continue;
+    const low = entry.name.toLowerCase();
+    if (seen.has(low)) continue;
+    seen.add(low);
+    out.push(entry);
+    if (out.length >= cap) break;
   }
   return out;
+}
+
+function normalizeMapOfCast(rawMap, fallbackSource, cap) {
+  const out = {};
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return out;
+  for (const [k, v] of Object.entries(rawMap)) {
+    const ck = cleanChatId(k);
+    if (!ck) continue;
+    const arr = normalizeCastArray(v, fallbackSource, cap);
+    if (arr.length) out[ck] = arr;
+  }
+  return out;
+}
+
+function normalizeDismissedMap(rawMap) {
+  const out = {};
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return out;
+  for (const [k, v] of Object.entries(rawMap)) {
+    const ck = cleanChatId(k);
+    if (!ck || !Array.isArray(v)) continue;
+    const cleaned = Array.from(
+      new Set(v.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean)),
+    ).slice(0, 60);
+    if (cleaned.length) out[ck] = cleaned;
+  }
+  return out;
+}
+
+function normalizeChatMeta(rawMap) {
+  const out = {};
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return out;
+  for (const [k, v] of Object.entries(rawMap)) {
+    const ck = cleanChatId(k);
+    if (!ck || !v || typeof v !== 'object') continue;
+    out[ck] = {
+      label: String(v.label || '').trim().slice(0, 42),
+      updatedAt: Number(v.updatedAt) || 0,
+    };
+  }
+  return out;
+}
+
+function getCombinedCast(lw, chatKey) {
+  const manual = Array.isArray(lw.castByChat[chatKey]) ? lw.castByChat[chatKey] : [];
+  const manualNames = new Set(manual.map((m) => m.name.toLowerCase()));
+  const dismissed = new Set(Array.isArray(lw.dismissedByChat[chatKey]) ? lw.dismissedByChat[chatKey] : []);
+  const auto = (Array.isArray(lw.autoByChat[chatKey]) ? lw.autoByChat[chatKey] : []).filter(
+    (m) => !manualNames.has(m.name.toLowerCase()) && !dismissed.has(m.name.toLowerCase()),
+  );
+  return [...manual, ...auto];
 }
 
 async function ensureState(userId) {
@@ -275,13 +475,20 @@ async function ensureState(userId) {
     }
 
     if (savedWorld && typeof savedWorld === 'object') {
+      const mode = savedWorld.intervalMode === 'fixed' ? 'fixed' : 'auto';
       st.livingWorld = {
         autoPulse: typeof savedWorld.autoPulse === 'boolean' ? savedWorld.autoPulse : true,
+        intervalMode: mode,
         interval: clampInterval(savedWorld.interval),
         quietGuard: typeof savedWorld.quietGuard === 'boolean' ? savedWorld.quietGuard : true,
         includeCast: typeof savedWorld.includeCast === 'boolean' ? savedWorld.includeCast : true,
-        pulseQueue: normalizePulseQueue(savedWorld.pulseQueue),
-        cast: normalizeCast(savedWorld.cast),
+        autoDetectNpcs:
+          typeof savedWorld.autoDetectNpcs === 'boolean' ? savedWorld.autoDetectNpcs : true,
+        // Intentionally do NOT bleed old global `savedWorld.cast` into all chats
+        castByChat: normalizeMapOfCast(savedWorld.castByChat, 'manual', MAX_MANUAL_PER_CHAT),
+        autoByChat: normalizeMapOfCast(savedWorld.autoByChat, 'auto', MAX_AUTO_PER_CHAT),
+        dismissedByChat: normalizeDismissedMap(savedWorld.dismissedByChat),
+        chatMeta: normalizeChatMeta(savedWorld.chatMeta),
       };
     }
   } catch {
@@ -301,7 +508,8 @@ async function persistCustomDials(customDials, userId) {
   await spindle.userStorage.setJson('custom_dials.json', customDials, { ...uOpt }).catch(() => {});
 }
 
-async function persistLivingWorld(livingWorld, userId) {
+async function persistLivingWorld(livingWorld, userId, keepChatKey) {
+  if (keepChatKey) pruneOldChats(livingWorld, keepChatKey);
   const uOpt = userId ? { userId } : {};
   await spindle.userStorage.setJson('living_world.json', livingWorld, { ...uOpt }).catch(() => {});
 }
@@ -327,30 +535,289 @@ function extractMessageText(msg) {
 function detectSceneMode(messages) {
   if (!Array.isArray(messages) || messages.length === 0) return 'neutral';
   const nonSystem = messages.filter((m) => m && String(m.role || '').toLowerCase() !== 'system');
-  const recentText = nonSystem
-    .slice(-2)
-    .map(extractMessageText)
-    .join(' ');
+  const recentText = nonSystem.slice(-2).map(extractMessageText).join(' ');
 
   if (!recentText.trim()) return 'neutral';
   QUIET_SCENE_RE.lastIndex = 0;
   PUBLIC_SCENE_RE.lastIndex = 0;
+  TRANSIT_SCENE_RE.lastIndex = 0;
+  IDLE_SCENE_RE.lastIndex = 0;
+
   const quietHits = (recentText.match(QUIET_SCENE_RE) || []).length;
   const publicHits = (recentText.match(PUBLIC_SCENE_RE) || []).length;
+  const transitHits = (recentText.match(TRANSIT_SCENE_RE) || []).length;
+  const idleHits = (recentText.match(IDLE_SCENE_RE) || []).length;
 
+  // Bedroom / private / intimate always takes precedence when present
   if (quietHits > 0 && quietHits >= publicHits) return 'quiet';
-  if (publicHits > 0) return 'public';
+  if (publicHits > 0 && publicHits >= transitHits) return 'public';
+  if (transitHits > 0) return 'transit';
+  if (idleHits > 0) return 'idle';
   return 'neutral';
 }
 
-function formatCastList(members) {
-  return members.map((m) => (m.tie ? `${m.name} (${m.tie})` : m.name)).join('; ');
+function addNameTokens(targetSet, raw) {
+  if (!raw) return;
+  const s = String(raw);
+  const tokens = s.match(/[A-Za-z]{2,20}/g) || [];
+  for (const t of tokens) {
+    targetSet.add(t.toLowerCase());
+  }
 }
 
-function buildSceneCastBlock(cfg) {
-  if (!cfg.includeCast || !cfg.cast.length) return '';
-  const active = cfg.cast.filter((m) => m.status === 'active');
-  const offscreen = cfg.cast.filter((m) => m.status === 'offscreen');
+function collectExcludedNames(messages, context) {
+  const excluded = new Set();
+  if (context && typeof context === 'object') {
+    addNameTokens(excluded, context.characterName);
+    addNameTokens(excluded, context.charName);
+    addNameTokens(excluded, context.char_name);
+    addNameTokens(excluded, context.userName);
+    addNameTokens(excluded, context.user_name);
+    addNameTokens(excluded, context.personaName);
+    addNameTokens(excluded, context.persona_name);
+  }
+  // Gently check ONLY short identity headers in the first system message (never scan whole lorebook)
+  if (Array.isArray(messages)) {
+    const firstSys = messages.find((m) => m && String(m.role || '').toLowerCase() === 'system');
+    const sysText = extractMessageText(firstSys).slice(0, 1200);
+    if (sysText) {
+      const idMatches = sysText.matchAll(
+        /^(?:character|persona|user|full name|name|alias(?:es)?)\s*:\s*([^\n]{1,64})$/gim,
+      );
+      for (const m of idMatches) addNameTokens(excluded, m[1]);
+      const youAre = sysText.match(/\bYou are\s+([A-Z][A-Za-z"'\s-]{1,40}?)(?:,|\.|\n|—|–|\s+a\s+|\s+an\s+|\s+the\s+)/);
+      if (youAre) addNameTokens(excluded, youAre[1]);
+    }
+  }
+  return excluded;
+}
+
+function scanChatForNpcs(st, chatKey, messages, context) {
+  if (!st.livingWorld.autoDetectNpcs) return false;
+  if (!Array.isArray(messages) || !messages.length) return false;
+
+  const nonSystem = messages.filter((m) => m && String(m.role || '').toLowerCase() !== 'system');
+  if (!nonSystem.length) return false;
+
+  const recentSlice = nonSystem.slice(-16);
+  const excluded = collectExcludedNames(messages, context);
+  const manualList = Array.isArray(st.livingWorld.castByChat[chatKey])
+    ? st.livingWorld.castByChat[chatKey]
+    : [];
+  const manualNames = new Set(manualList.map((m) => m.name.toLowerCase()));
+  const dismissed = new Set(
+    Array.isArray(st.livingWorld.dismissedByChat[chatKey])
+      ? st.livingWorld.dismissedByChat[chatKey]
+      : [],
+  );
+
+  const stats = new Map(); // lower -> { name, score, cue, lastIdx }
+  const bump = (rawName, pts, cue, msgIdx) => {
+    if (!rawName || !/^[A-Z][a-z]{2,14}$/.test(rawName)) return;
+    const low = rawName.toLowerCase();
+    if (EXCLUDED_STOPWORDS.has(low) || excluded.has(low) || dismissed.has(low) || manualNames.has(low)) {
+      return;
+    }
+    let rec = stats.get(low);
+    if (!rec) {
+      rec = { name: rawName, score: 0, cue, lastIdx: msgIdx };
+      stats.set(low, rec);
+    }
+    rec.score += pts;
+    if (msgIdx >= rec.lastIdx) rec.lastIdx = msgIdx;
+    if (cue === 'texted/called' || (cue === 'spoke' && rec.cue === 'mentioned')) {
+      rec.cue = cue;
+    }
+  };
+
+  for (let i = 0; i < recentSlice.length; i++) {
+    const text = extractMessageText(recentSlice[i]);
+    if (!text) continue;
+
+    // Pattern A: strong phone / message / call cues
+    const reA1 = /\b(?:text|message|call|missed call|voicemail|note|email|ping|dm|notification)\s+from\s+([A-Z][a-z]{2,14})\b/g;
+    for (const m of text.matchAll(reA1)) bump(m[1], 2.5, 'texted/called', i);
+
+    const reA2 = /\b([A-Z][a-z]{2,14})\s+(?:texted|messaged|called|rang|phoned|emailed|pinged)\b/g;
+    for (const m of text.matchAll(reA2)) bump(m[1], 2.5, 'texted/called', i);
+
+    const reA3 = /\b([A-Z][a-z]{2,14})['’]s\s+(?:text|message|call|voicemail|number|contact|phone)\b/g;
+    for (const m of text.matchAll(reA3)) bump(m[1], 2.0, 'texted/called', i);
+
+    // Pattern B: dialogue tag / human action verbs
+    const reB1 = /\b([A-Z][a-z]{2,14})\s+(?:said|asked|replied|answered|muttered|whispered|yelled|shouted|laughed|chuckled|scoffed|snorted|groaned|sighed|grinned|smirked|snapped|teased|added|chimed|interrupted|offered|warned|reminded|barked|drawled|hummed|nodded|shrugged|leaned|stepped|knocked|waved|handed|passed|tossed|glanced|frowned|walked in|stopped by|dropped by|showed up)\b/g;
+    for (const m of text.matchAll(reB1)) bump(m[1], 1.5, 'spoke', i);
+
+    const reB2 = /["”][^"”]{1,120}["”]\s*,?\s*(?:said|asked|muttered|called|teased|added|replied|snapped|whispered|laughed|scoffed)\s+([A-Z][a-z]{2,14})\b/g;
+    for (const m of text.matchAll(reB2)) bump(m[1], 2.0, 'spoke', i);
+
+    // Pattern C: social mention / possessive
+    const reC1 = /\b(?:tell|told|ask|asked|text|texted|call|called|meet|met|saw|seen|blame|blamed|ignore|ignored|check on|heard from|spoke to|spoke with|talked to|talked with|waiting on|waiting for)\s+([A-Z][a-z]{2,14})\b/g;
+    for (const m of text.matchAll(reC1)) bump(m[1], 1.0, 'mentioned', i);
+
+    const reC2 = /\b([A-Z][a-z]{2,14})['’]s\s+(?:voice|laugh|tone|car|truck|jacket|keys|office|desk|place|apartment|shift|briefing|report|fault|idea)\b/g;
+    for (const m of text.matchAll(reC2)) bump(m[1], 1.0, 'mentioned', i);
+  }
+
+  const prevAuto = Array.isArray(st.livingWorld.autoByChat[chatKey])
+    ? st.livingWorld.autoByChat[chatKey]
+    : [];
+  const prevByLow = new Map(prevAuto.map((m) => [m.name.toLowerCase(), m]));
+
+  // Keep locked auto entries (ones the user explicitly cycled to active/offscreen/muted)
+  const merged = [];
+  const used = new Set();
+  for (const prev of prevAuto) {
+    const low = prev.name.toLowerCase();
+    if (dismissed.has(low) || manualNames.has(low)) continue;
+    if (prev.statusLocked) {
+      merged.push(prev);
+      used.add(low);
+    }
+  }
+
+  const activeThresholdIdx = Math.max(0, recentSlice.length - 3);
+  const candidates = Array.from(stats.values())
+    .filter((rec) => rec.score >= 1.5)
+    .sort((a, b) => b.score - a.score || b.lastIdx - a.lastIdx);
+
+  for (const rec of candidates) {
+    const low = rec.name.toLowerCase();
+    if (used.has(low)) continue;
+    const prev = prevByLow.get(low);
+    const derivedStatus = rec.lastIdx >= activeThresholdIdx ? 'active' : 'offscreen';
+    const nextStatus = prev && prev.statusLocked ? prev.status : derivedStatus;
+    const cueLabel =
+      rec.cue === 'texted/called'
+        ? 'auto · texted/called'
+        : rec.cue === 'spoke'
+          ? 'auto · spoke in chat'
+          : 'auto · mentioned';
+    merged.push({
+      id: prev ? prev.id : `auto_${low}`,
+      name: rec.name,
+      tie: cueLabel,
+      status: nextStatus,
+      source: 'auto',
+      statusLocked: prev ? Boolean(prev.statusLocked) : false,
+    });
+    used.add(low);
+    if (merged.length >= MAX_AUTO_PER_CHAT) break;
+  }
+
+  // Carry over previously found unlocked auto NPCs only if under cap and not stale
+  if (merged.length < MAX_AUTO_PER_CHAT) {
+    for (const prev of prevAuto) {
+      const low = prev.name.toLowerCase();
+      if (used.has(low) || dismissed.has(low) || manualNames.has(low)) continue;
+      merged.push({ ...prev, status: 'offscreen' });
+      used.add(low);
+      if (merged.length >= MAX_AUTO_PER_CHAT) break;
+    }
+  }
+
+  const prevSig = JSON.stringify(prevAuto.map((m) => [m.name, m.status, m.tie, m.statusLocked]));
+  const nextSig = JSON.stringify(merged.map((m) => [m.name, m.status, m.tie, m.statusLocked]));
+  if (prevSig !== nextSig) {
+    st.livingWorld.autoByChat[chatKey] = merged;
+    return true;
+  }
+  return false;
+}
+
+function computeDiceWeights(sceneMode, cast, lastPulseKind, quietGuard) {
+  if (quietGuard && sceneMode === 'quiet') {
+    return {
+      held: true,
+      raw: { voices: 0, contact: 0, pivot: 0, npc_char: 0 },
+      pct: { voices: 0, contact: 0, pivot: 0, npc_char: 0 },
+    };
+  }
+
+  let base;
+  switch (sceneMode) {
+    case 'public':
+      base = { voices: 35, npc_char: 35, pivot: 20, contact: 10 };
+      break;
+    case 'transit':
+      base = { voices: 35, pivot: 30, contact: 20, npc_char: 15 };
+      break;
+    case 'idle':
+      base = { pivot: 38, contact: 34, npc_char: 16, voices: 12 };
+      break;
+    default:
+      base = { voices: 25, contact: 25, pivot: 25, npc_char: 25 };
+      break;
+  }
+
+  const hasActive = cast.some((m) => m.status === 'active');
+  const hasOffscreen = cast.some((m) => m.status === 'offscreen');
+  if (hasActive) base.npc_char += 15;
+  if (hasOffscreen) base.contact += 12;
+
+  // Anti-repeat dampener so the dice feel organic instead of repeating the same beat
+  if (lastPulseKind && base[lastPulseKind] !== undefined) {
+    base[lastPulseKind] = Math.max(2, Math.round(base[lastPulseKind] * 0.25));
+  }
+
+  const total = VALID_PULSE_KINDS.reduce((acc, k) => acc + base[k], 0) || 1;
+  const pct = {};
+  let sumPct = 0;
+  for (let i = 0; i < VALID_PULSE_KINDS.length; i++) {
+    const k = VALID_PULSE_KINDS[i];
+    if (i === VALID_PULSE_KINDS.length - 1) {
+      pct[k] = Math.max(0, 100 - sumPct);
+    } else {
+      const p = Math.round((base[k] / total) * 100);
+      pct[k] = p;
+      sumPct += p;
+    }
+  }
+
+  return { held: false, raw: base, pct };
+}
+
+function rollWeightedPulse(sceneMode, cast, lastPulseKind, quietGuard) {
+  const weights = computeDiceWeights(sceneMode, cast, lastPulseKind, quietGuard);
+  if (weights.held) return null;
+  const total = VALID_PULSE_KINDS.reduce((acc, k) => acc + weights.raw[k], 0);
+  if (total <= 0) return 'voices';
+  let r = Math.random() * total;
+  for (const k of VALID_PULSE_KINDS) {
+    r -= weights.raw[k];
+    if (r <= 0) return k;
+  }
+  return VALID_PULSE_KINDS[0];
+}
+
+function getAutoTriggerChance(turnCount, sceneMode) {
+  // Natural rhythm: never spam back-to-back, builds probability naturally as scene sits
+  const bonus = sceneMode === 'public' ? 0.12 : 0;
+  if (turnCount < 2) return 0;
+  if (turnCount === 2) return Math.min(0.65, 0.25 + bonus);
+  if (turnCount === 3) return Math.min(0.85, 0.5 + bonus);
+  if (turnCount === 4) return Math.min(0.95, 0.75 + bonus);
+  return 1.0;
+}
+
+function formatCastList(members) {
+  return members
+    .map((m) => {
+      if (!m.tie || m.source === 'auto') return m.name;
+      return `${m.name} (${m.tie})`;
+    })
+    .join('; ');
+}
+
+function buildSceneCastBlock(lw, chatKey, sceneMode) {
+  if (!lw.includeCast) return '';
+  // True Bedroom / Quiet Mode: omit Scene Cast so the AI won't drag NPCs into intimate scenes
+  if (lw.quietGuard && sceneMode === 'quiet') return '';
+
+  const cast = getCombinedCast(lw, chatKey);
+  if (!cast.length) return '';
+  const active = cast.filter((m) => m.status === 'active');
+  const offscreen = cast.filter((m) => m.status === 'offscreen');
   if (!active.length && !offscreen.length) return '';
 
   const lines = [];
@@ -362,40 +829,40 @@ function buildSceneCastBlock(cfg) {
       `- Off-screen ties (may text, call, or come up organically): ${formatCastList(offscreen)}.`,
     );
   }
-  return `[Scene Cast — recurring people in {{char}}'s world; keep their own voices & agendas:]\n${lines.join('\n')}`;
+  return `[Scene Cast — recurring people in this chat's world; keep their own voices & agendas:]\n${lines.join('\n')}`;
 }
 
-function buildPulseBlock(kind, sceneMode, cfg) {
-  const isQuiet = cfg.quietGuard && sceneMode === 'quiet';
-  const activeNames = cfg.cast.filter((m) => m.status === 'active').map((m) => m.name);
-  const offNames = cfg.cast.filter((m) => m.status === 'offscreen').map((m) => m.name);
+function buildPulseBlock(kind, sceneMode, lw, chatKey) {
+  const cast = getCombinedCast(lw, chatKey);
+  const activeNames = cast.filter((m) => m.status === 'active').map((m) => m.name);
+  const offNames = cast.filter((m) => m.status === 'offscreen').map((m) => m.name);
   const activeHint = activeNames.length ? ` (e.g., ${activeNames.slice(0, 3).join(', ')})` : '';
   const offHint = offNames.length ? ` (e.g., ${offNames.slice(0, 3).join(', ')})` : '';
+
+  // Note: auto pulses are already held in quiet scenes when quietGuard is ON.
+  // If user manually forces a beat inside a quiet scene, keep it gentle and respect her override.
+  const isManualInQuiet = lw.quietGuard && sceneMode === 'quiet';
 
   let body = '';
   switch (kind) {
     case 'voices':
-      body = isQuiet
-        ? 'Preserve the private setting, but let one faint thread from beyond the bubble slip in—muffled chatter in the hall, someone passing the window, or a neighbor downstairs—with one short quoted spoken fragment and a brief sound/visual cue. Let {{char}} briefly notice or ignore it in-character.'
+      body = isManualInQuiet
+        ? 'Keep the private room undisturbed, but let one faint ambient sound drift past outside the door/window—a muffled voice in the hall or street—with a single short quoted fragment.'
         : 'Do NOT compress nearby people into vague summaries like "quiet murmurs" or "people chatted." Slip in 1-2 concrete overheard fragments from distinct people nearby, each with a quick visual tag and a short quoted line (mid-thought feels real). Invent fresh strangers and words; keep them passing texture unless {{char}} or {{user}} reacts.';
       break;
 
     case 'contact':
-      body = isQuiet
-        ? `Break the sealed bubble gently with one small off-screen trace: a phone lighting up face-down, a muted buzz with a short quoted text preview, a missed call, or a brief knock from someone {{char}} knows${offHint}. Have {{char}} react naturally in-character.`
-        : `Slip in one small sign that life keeps moving off-screen: a buzzing phone with a short quoted text preview, a missed call, a reminder, or an errand ping from someone {{char}} knows${offHint || activeHint}. Have {{char}} react naturally—groaning, muttering, brushing it off, or mentioning who it is.`;
+      body = `Slip in one small sign that life keeps moving off-screen: a buzzing phone with a short quoted text preview, a missed call, a reminder, or an errand ping from someone {{char}} knows${offHint || activeHint}. Have {{char}} react naturally—groaning, muttering, brushing it off, or mentioning who it is.`;
       break;
 
     case 'pivot':
-      body = isQuiet
-        ? 'Give {{char}} one unprompted, low-pressure impulse that fits their personality and the private mood—getting water or food, stepping to the window/balcony for air, pitching a casual spot to hit later or tomorrow, or switching things up—framed as an offer or small motion, never railroading {{user}}.'
+      body = isManualInQuiet
+        ? 'Give {{char}} one unprompted, low-pressure impulse that fits their personality and the private mood—getting water or food, or pitching a casual spot to hit later/tomorrow—without railroading {{user}}.'
         : 'Give {{char}} one unprompted, personality-true urge to shift momentum—suggesting a nearby spot, stepping outside for air/coffee/food, pulling {{user}} down a side street, or pitching an impulse plan. Keep it natural—an offer or small action, not railroading {{user}}.';
       break;
 
     case 'npc_char':
-      if (isQuiet) {
-        body = `Keep the private room intact: instead of dropping a stranger inside, have a known tie${offHint || activeHint} reach out directly TO {{char}} (a short quoted text preview, quick call, intercom, or voice through the door) with their own tone and agenda, letting {{char}} react naturally.`;
-      } else if (activeNames.length) {
+      if (activeNames.length) {
         body = `Let one of {{char}}'s active ties${activeHint} cross paths with the scene and speak directly TO {{char}}—not solely {{user}}—with a distinct cadence, one crisp quoted line (teasing, questioning, interrupting, or dropping a dry comment in front of {{user}}), then return to their own business.`;
       } else {
         body =
@@ -404,7 +871,7 @@ function buildPulseBlock(kind, sceneMode, cfg) {
       break;
   }
 
-  return `[World Pulse — ${PULSE_LABELS[kind]}; weave in 1 crisp beat naturally without mentioning instructions:]\n- ${body}`;
+  return `[World Beat — ${PULSE_LABELS[kind]}; weave in 1 crisp beat naturally without mentioning instructions:]\n- ${body}`;
 }
 
 function buildDialsBlock(st) {
@@ -425,52 +892,57 @@ function buildAntiSlopBlock(cfg) {
   if (!cfg.enabled) return '';
 
   const rules = [];
-
   if (cfg.level === 'light' || cfg.level === 'strict') {
     rules.push(
       'Avoid overused AI prose clichés and stock metaphors: "smell of ozone", "white knuckles", "breath hitched", "heart skipped a beat", "shiver down the spine", "smile didn\'t reach his/her eyes", "ghost of a smile", "air thickened", "silence stretched/hung", "jaw ticked/clenched", "something shifted inside", "it wasn\'t a question", and formulaic "not X, but Y" contrasts.',
     );
   }
-
   if (cfg.level === 'strict') {
     rules.push(
       'Avoid repetitive stock body-language and melodramatic dialogue tags (growled, purred, husky/hoarse whisper, eyes darkened, predatory, dangerously low/close, towering, claiming, ministrations). Ground reactions in specific, original physical details and natural subtext instead.',
     );
   }
-
   if (cfg.customBans.length > 0) {
     rules.push(
       `Do NOT use any of these banned words or phrases (or close variations): ${cfg.customBans.map((w) => `"${w}"`).join(', ')}.`,
     );
   }
-
   if (!rules.length) return '';
   return `[Anti-Slop Prose Guardrail — keep writing fresh, grounded, and natural:]\n${rules.map((r) => `- ${r}`).join('\n')}`;
 }
 
-function getNextPulseKind(st, tracker) {
-  if (tracker.forcePulse && tracker.forcedKind) return tracker.forcedKind;
-  const q = st.livingWorld.pulseQueue.length
-    ? st.livingWorld.pulseQueue
-    : DEFAULT_LIVING_WORLD.pulseQueue;
-  return q[tracker.pulseIdx % q.length];
+function buildQuietHoldNote() {
+  return '[Scene Boundary: This is a private/bedroom scene. Do NOT interrupt with phone calls, texts, knocks, crowds, or NPCs looking for {{user}} or {{char}}.]';
 }
 
 function buildDirective(st, chatKey, pulseToInject, sceneMode, isPreview) {
+  const lw = st.livingWorld;
   const dialsText = buildDialsBlock(st);
-  const castText = buildSceneCastBlock(st.livingWorld);
-  const pulseText = pulseToInject ? buildPulseBlock(pulseToInject, sceneMode, st.livingWorld) : '';
+  const castText = buildSceneCastBlock(lw, chatKey, sceneMode);
+  const pulseText = pulseToInject ? buildPulseBlock(pulseToInject, sceneMode, lw, chatKey) : '';
   const slopText = buildAntiSlopBlock(st.antiSlop);
+  const quietHold = lw.quietGuard && sceneMode === 'quiet' && !pulseToInject ? buildQuietHoldNote() : '';
 
-  const parts = [castText, dialsText, pulseText, slopText].filter(Boolean);
+  const parts = [quietHold, castText, dialsText, pulseText, slopText].filter(Boolean);
 
-  if (isPreview && !pulseToInject && st.livingWorld.autoPulse) {
+  if (isPreview && !pulseToInject && lw.autoPulse) {
     const tracker = getTracker(st, chatKey);
-    const turnsLeft = Math.max(1, st.livingWorld.interval - tracker.turnCount);
-    const nextKind = getNextPulseKind(st, tracker);
-    parts.push(
-      `[Auto Beat Preview: fires in ${turnsLeft} ${turnsLeft === 1 ? 'reply' : 'replies'} -> ${PULSE_LABELS[nextKind]}]`,
-    );
+    const cast = getCombinedCast(lw, chatKey);
+    if (lw.quietGuard && sceneMode === 'quiet') {
+      parts.push('[World Dice: PAUSED — Bedroom / Quiet Mode blocks all interruptions here.]');
+    } else if (lw.intervalMode === 'auto') {
+      const chance = Math.round(getAutoTriggerChance(tracker.turnCount + 1, sceneMode) * 100);
+      const weights = computeDiceWeights(sceneMode, cast, tracker.lastPulseKind, lw.quietGuard);
+      const top = VALID_PULSE_KINDS.map((k) => `${PULSE_LABELS[k]} ${weights.pct[k]}%`).join(' · ');
+      parts.push(`[World Dice Preview (${SCENE_LABELS[sceneMode]}): ~${chance}% chance next reply | ${top}]`);
+    } else {
+      const turnsLeft = Math.max(1, lw.interval - tracker.turnCount);
+      const weights = computeDiceWeights(sceneMode, cast, tracker.lastPulseKind, lw.quietGuard);
+      const top = VALID_PULSE_KINDS.map((k) => `${PULSE_LABELS[k]} ${weights.pct[k]}%`).join(' · ');
+      parts.push(
+        `[World Dice Preview (${SCENE_LABELS[sceneMode]}): rolls in ${turnsLeft} ${turnsLeft === 1 ? 'reply' : 'replies'} | ${top}]`,
+      );
+    }
   }
 
   return {
@@ -478,6 +950,7 @@ function buildDirective(st, chatKey, pulseToInject, sceneMode, isPreview) {
     hasDials: Boolean(dialsText),
     hasCast: Boolean(castText),
     hasPulse: Boolean(pulseText),
+    hasQuietHold: Boolean(quietHold),
     hasAntiSlop: Boolean(slopText),
   };
 }
@@ -485,21 +958,35 @@ function buildDirective(st, chatKey, pulseToInject, sceneMode, isPreview) {
 function buildPreview(st, chatKey) {
   const ck = chatKey || st.lastChatKey || '__default_chat__';
   const tracker = getTracker(st, ck);
-  const turnsLeft = Math.max(1, st.livingWorld.interval - tracker.turnCount);
-  const hasManualWorld = st.activeDials.some((id) => WORLD_DIAL_IDS.has(id));
-  const dueNow =
-    tracker.forcePulse || (st.livingWorld.autoPulse && !hasManualWorld && turnsLeft === 1);
-  const pulsePreviewKind = dueNow ? getNextPulseKind(st, tracker) : null;
+  const pulsePreviewKind = tracker.forcePulse ? tracker.forcedKind || 'voices' : null;
   return buildDirective(st, ck, pulsePreviewKind, tracker.lastSceneMode, true).text;
 }
 
 function serializeState(st, chatKey) {
   const ck = chatKey || st.lastChatKey || '__default_chat__';
+  const lw = st.livingWorld;
   const tracker = getTracker(st, ck);
-  const nextKind = getNextPulseKind(st, tracker);
-  const turnsLeft = Math.max(1, st.livingWorld.interval - tracker.turnCount);
+  const combinedCast = getCombinedCast(lw, ck);
+  const weights = computeDiceWeights(
+    tracker.lastSceneMode,
+    combinedCast,
+    tracker.lastPulseKind,
+    lw.quietGuard,
+  );
+  const turnsLeft = Math.max(1, lw.interval - tracker.turnCount);
+  const nextChancePct =
+    lw.quietGuard && tracker.lastSceneMode === 'quiet'
+      ? 0
+      : lw.intervalMode === 'auto'
+        ? Math.round(getAutoTriggerChance(tracker.turnCount + 1, tracker.lastSceneMode) * 100)
+        : tracker.turnCount + 1 >= lw.interval
+          ? 100
+          : 0;
+
   return {
     backendVersion: BACKEND_VERSION,
+    chatKey: ck,
+    chatLabel: (lw.chatMeta[ck] && lw.chatMeta[ck].label) || '',
     activeDials: [...st.activeDials],
     whisper: st.whisper,
     sticky: st.sticky,
@@ -510,22 +997,29 @@ function serializeState(st, chatKey) {
       customBans: [...st.antiSlop.customBans],
     },
     livingWorld: {
-      autoPulse: st.livingWorld.autoPulse,
-      interval: st.livingWorld.interval,
-      quietGuard: st.livingWorld.quietGuard,
-      includeCast: st.livingWorld.includeCast,
-      pulseQueue: [...st.livingWorld.pulseQueue],
-      cast: st.livingWorld.cast.map((m) => ({ ...m })),
+      autoPulse: lw.autoPulse,
+      intervalMode: lw.intervalMode,
+      interval: lw.interval,
+      quietGuard: lw.quietGuard,
+      includeCast: lw.includeCast,
+      autoDetectNpcs: lw.autoDetectNpcs,
+      cast: combinedCast.map((m) => ({ ...m })),
+      dismissedCount: Array.isArray(lw.dismissedByChat[ck]) ? lw.dismissedByChat[ck].length : 0,
     },
     pulseStatus: {
       turnCount: tracker.turnCount,
-      interval: st.livingWorld.interval,
+      intervalMode: lw.intervalMode,
+      interval: lw.interval,
       turnsLeft,
-      nextKind,
+      nextChancePct,
       forcePulse: tracker.forcePulse,
       forcedKind: tracker.forcedKind,
       lastPulseKind: tracker.lastPulseKind,
+      lastRollReason: tracker.lastRollReason,
       lastSceneMode: tracker.lastSceneMode,
+      heldByQuiet: lw.quietGuard && tracker.lastSceneMode === 'quiet',
+      dicePct: weights.pct,
+      diceHeld: weights.held,
     },
   };
 }
@@ -535,13 +1029,28 @@ function replyTo(payload, userId, frontendSessionId) {
   spindle.sendToFrontend(payload, userId, opts);
 }
 
-// Prompt interceptor: injects Scene Cast, Silent Director dials, World Pulse, and/or Anti-Slop Shield at prompt tail
+// Prompt interceptor: reads chat, auto-detects recurring NPCs, respects Bedroom/Quiet Mode, throws Smart World Dice
 spindle.registerInterceptor(async (messages, context) => {
   const targetUserId = context && context.userId ? String(context.userId) : undefined;
   const st = await ensureState(targetUserId);
-  const chatKey = resolveChatKey(context, st.lastChatKey);
+  const chatKey = resolveChatKey(context, st);
+
+  // If user added NPCs from UI before sending the first message, re-key provisional hint bucket to real chatId
+  if (st.lastFrontendHint && Date.now() - st.lastFrontendHintAt < 180000) {
+    if (st.lastFrontendHint !== chatKey) {
+      const merged = mergeChatBucket(st, st.lastFrontendHint, chatKey);
+      st.hintToChatKey.set(st.lastFrontendHint, chatKey);
+      if (merged) await persistLivingWorld(st.livingWorld, targetUserId, chatKey);
+    }
+  }
+
+  const chatChanged = st.lastChatKey !== chatKey;
   st.lastChatKey = chatKey;
+  const charLabel = context && (context.characterName || context.charName || '');
+  touchChatMeta(st, chatKey, charLabel);
+
   const tracker = getTracker(st, chatKey);
+  const lw = st.livingWorld;
 
   const genType = String((context && context.generationType) || '').toLowerCase();
   const isDryRun =
@@ -551,63 +1060,80 @@ spindle.registerInterceptor(async (messages, context) => {
     Boolean(context && context.dryRun);
   const isRetry = genType === 'regenerate' || genType === 'swipe';
 
-  const sceneMode = detectSceneMode(messages);
-  const queue = st.livingWorld.pulseQueue.length
-    ? st.livingWorld.pulseQueue
-    : DEFAULT_LIVING_WORLD.pulseQueue;
-  const hasManualWorldDial = st.activeDials.some((id) => WORLD_DIAL_IDS.has(id));
+  let shouldPersistWorld = false;
+  let shouldPushState = chatChanged;
 
-  let pulseToInject = null;
-  let shouldPushState = false;
-  let consumedDials = false;
-
-  if (tracker.forcePulse) {
-    pulseToInject = tracker.forcedKind || queue[tracker.pulseIdx % queue.length];
-    if (!isDryRun) {
-      const usedRotation = !tracker.forcedKind;
-      tracker.lastPulseKind = pulseToInject;
-      tracker.lastFiredTurn = 0;
-      tracker.forcePulse = false;
-      tracker.forcedKind = null;
-      tracker.turnCount = 0;
-      if (usedRotation) {
-        tracker.pulseIdx = (tracker.pulseIdx + 1) % queue.length;
-      }
-      shouldPushState = true;
-    }
-  } else if (
-    isRetry &&
-    tracker.turnCount === 0 &&
-    tracker.lastPulseKind &&
-    tracker.lastFiredTurn >= 0
-  ) {
-    pulseToInject = tracker.lastPulseKind;
-  } else if (st.livingWorld.autoPulse) {
-    if (hasManualWorldDial) {
-      if (!isDryRun && !isRetry) {
-        tracker.turnCount = 0;
-        shouldPushState = true;
-      }
-    } else if (isDryRun || isRetry) {
-      if (tracker.turnCount + 1 >= st.livingWorld.interval) {
-        pulseToInject = queue[tracker.pulseIdx % queue.length];
-      }
-    } else {
-      tracker.turnCount += 1;
-      if (tracker.turnCount >= st.livingWorld.interval) {
-        pulseToInject = queue[tracker.pulseIdx % queue.length];
-        tracker.lastPulseKind = pulseToInject;
-        tracker.lastFiredTurn = tracker.turnCount;
-        tracker.turnCount = 0;
-        tracker.pulseIdx = (tracker.pulseIdx + 1) % queue.length;
-      }
+  // 1. Auto-detect recurring NPCs from this chat (0 extra API calls)
+  if (!isDryRun && lw.autoDetectNpcs) {
+    const npcChanged = scanChatForNpcs(st, chatKey, messages, context);
+    if (npcChanged) {
+      shouldPersistWorld = true;
       shouldPushState = true;
     }
   }
 
+  // 2. Read current scene mode (quiet / public / transit / idle / neutral)
+  const sceneMode = detectSceneMode(messages);
+  const quietHeld = lw.quietGuard && sceneMode === 'quiet';
   if (!isDryRun && tracker.lastSceneMode !== sceneMode) {
     tracker.lastSceneMode = sceneMode;
     shouldPushState = true;
+  }
+  tracker.heldByQuiet = quietHeld;
+
+  const combinedCast = getCombinedCast(lw, chatKey);
+  const hasManualWorldDial = st.activeDials.some((id) => WORLD_DIAL_IDS.has(id));
+
+  // 3. Throw Smart Dice (or honor manual override / Bedroom hold)
+  let pulseToInject = null;
+  let consumedDials = false;
+
+  if (tracker.forcePulse) {
+    // Explicit manual override tapped by user
+    pulseToInject =
+      tracker.forcedKind ||
+      rollWeightedPulse(sceneMode, combinedCast, tracker.lastPulseKind, false) ||
+      'voices';
+    if (!isDryRun) {
+      tracker.lastPulseKind = pulseToInject;
+      tracker.lastRollReason = tracker.forcedKind ? 'manual' : `dice (${SCENE_LABELS[sceneMode]})`;
+      tracker.lastFiredTurn = 0;
+      tracker.forcePulse = false;
+      tracker.forcedKind = null;
+      tracker.turnCount = 0;
+      shouldPushState = true;
+    }
+  } else if (isRetry && tracker.turnCount === 0 && tracker.lastPulseKind && tracker.lastFiredTurn >= 0) {
+    // Keep same beat on swipe/regenerate
+    pulseToInject = quietHeld ? null : tracker.lastPulseKind;
+  } else if (lw.autoPulse) {
+    if (quietHeld) {
+      // True Bedroom / Quiet Mode: hold all auto beats silently until private scene ends
+      if (!isDryRun) shouldPushState = true;
+    } else if (hasManualWorldDial) {
+      if (!isDryRun && !isRetry) {
+        tracker.turnCount = 0;
+        shouldPushState = true;
+      }
+    } else if (!isDryRun && !isRetry) {
+      tracker.turnCount += 1;
+      const shouldRoll =
+        lw.intervalMode === 'auto'
+          ? Math.random() < getAutoTriggerChance(tracker.turnCount, sceneMode)
+          : tracker.turnCount >= lw.interval;
+
+      if (shouldRoll) {
+        const rolled = rollWeightedPulse(sceneMode, combinedCast, tracker.lastPulseKind, lw.quietGuard);
+        if (rolled) {
+          pulseToInject = rolled;
+          tracker.lastPulseKind = rolled;
+          tracker.lastRollReason = `${SCENE_LABELS[sceneMode]} dice`;
+          tracker.lastFiredTurn = tracker.turnCount;
+          tracker.turnCount = 0;
+        }
+      }
+      shouldPushState = true;
+    }
   }
 
   const built = buildDirective(st, chatKey, pulseToInject, sceneMode, false);
@@ -617,6 +1143,10 @@ spindle.registerInterceptor(async (messages, context) => {
     st.whisper = '';
     consumedDials = true;
     shouldPushState = true;
+  }
+
+  if (shouldPersistWorld) {
+    await persistLivingWorld(lw, targetUserId, chatKey);
   }
 
   if (shouldPushState) {
@@ -640,8 +1170,9 @@ spindle.registerInterceptor(async (messages, context) => {
   nextMessages.splice(insertIdx, 0, injected);
 
   const labelParts = [];
+  if (built.hasQuietHold) labelParts.push('Bedroom Mode (Hold)');
   if (built.hasDials) labelParts.push('Silent Director');
-  if (built.hasPulse) labelParts.push(`Pulse: ${PULSE_LABELS[pulseToInject]}`);
+  if (built.hasPulse) labelParts.push(`Beat: ${PULSE_LABELS[pulseToInject]}`);
   else if (built.hasCast) labelParts.push('Scene Cast');
   if (built.hasAntiSlop) labelParts.push('Anti-Slop');
 
@@ -670,7 +1201,12 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
 
   try {
     const st = await ensureState(userId);
-    const ck = st.lastChatKey || '__default_chat__';
+    if (payload.chatHint) {
+      st.lastFrontendHint = cleanChatId(payload.chatHint);
+      st.lastFrontendHintAt = Date.now();
+    }
+    const ck = resolveFrontendChatKey(st, payload.chatHint);
+    const lw = st.livingWorld;
 
     switch (payload.type) {
       case 'sd_get': {
@@ -739,24 +1275,22 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
 
       case 'sd_set_living_world': {
         const raw = payload.livingWorld || {};
-        st.livingWorld = {
-          autoPulse: typeof raw.autoPulse === 'boolean' ? raw.autoPulse : st.livingWorld.autoPulse,
-          interval: raw.interval !== undefined ? clampInterval(raw.interval) : st.livingWorld.interval,
-          quietGuard:
-            typeof raw.quietGuard === 'boolean' ? raw.quietGuard : st.livingWorld.quietGuard,
-          includeCast:
-            typeof raw.includeCast === 'boolean' ? raw.includeCast : st.livingWorld.includeCast,
-          pulseQueue:
-            raw.pulseQueue !== undefined
-              ? normalizePulseQueue(raw.pulseQueue)
-              : st.livingWorld.pulseQueue,
-          cast: raw.cast !== undefined ? normalizeCast(raw.cast) : st.livingWorld.cast,
-        };
-        const t = getTracker(st, ck);
-        if (t.turnCount >= st.livingWorld.interval) {
-          t.turnCount = st.livingWorld.interval - 1;
+        lw.autoPulse = typeof raw.autoPulse === 'boolean' ? raw.autoPulse : lw.autoPulse;
+        if (raw.intervalMode === 'auto' || raw.intervalMode === 'fixed') {
+          lw.intervalMode = raw.intervalMode;
         }
-        await persistLivingWorld(st.livingWorld, userId);
+        if (raw.interval !== undefined) lw.interval = clampInterval(raw.interval);
+        lw.quietGuard = typeof raw.quietGuard === 'boolean' ? raw.quietGuard : lw.quietGuard;
+        lw.includeCast = typeof raw.includeCast === 'boolean' ? raw.includeCast : lw.includeCast;
+        lw.autoDetectNpcs =
+          typeof raw.autoDetectNpcs === 'boolean' ? raw.autoDetectNpcs : lw.autoDetectNpcs;
+
+        const t = getTracker(st, ck);
+        if (lw.intervalMode === 'fixed' && t.turnCount >= lw.interval) {
+          t.turnCount = lw.interval - 1;
+        }
+        touchChatMeta(st, ck);
+        await persistLivingWorld(lw, userId, ck);
         ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
@@ -788,14 +1322,34 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
             ? payload.status
             : 'offscreen';
         if (!name) throw new Error('A character/NPC name is required.');
-        const member = {
-          id: `npc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          name,
-          tie,
-          status,
-        };
-        st.livingWorld.cast = [...st.livingWorld.cast, member].slice(0, 12);
-        await persistLivingWorld(st.livingWorld, userId);
+
+        const manual = Array.isArray(lw.castByChat[ck]) ? [...lw.castByChat[ck]] : [];
+        const low = name.toLowerCase();
+        const existingIdx = manual.findIndex((m) => m.name.toLowerCase() === low);
+        if (existingIdx >= 0) {
+          manual[existingIdx] = { ...manual[existingIdx], name, tie, status, source: 'manual' };
+        } else {
+          manual.push({
+            id: `npc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name,
+            tie,
+            status,
+            source: 'manual',
+            statusLocked: true,
+          });
+        }
+        lw.castByChat[ck] = manual.slice(0, MAX_MANUAL_PER_CHAT);
+
+        // Undismiss and deduplicate any matching auto entry
+        if (Array.isArray(lw.autoByChat[ck])) {
+          lw.autoByChat[ck] = lw.autoByChat[ck].filter((m) => m.name.toLowerCase() !== low);
+        }
+        if (Array.isArray(lw.dismissedByChat[ck])) {
+          lw.dismissedByChat[ck] = lw.dismissedByChat[ck].filter((x) => x !== low);
+        }
+
+        touchChatMeta(st, ck);
+        await persistLivingWorld(lw, userId, ck);
         ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
@@ -803,20 +1357,59 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
       case 'sd_cycle_cast': {
         const id = String(payload.id || '');
         const order = ['active', 'offscreen', 'muted'];
-        st.livingWorld.cast = st.livingWorld.cast.map((m) => {
-          if (m.id !== id) return m;
-          const next = order[(order.indexOf(m.status) + 1) % order.length];
-          return { ...m, status: next };
-        });
-        await persistLivingWorld(st.livingWorld, userId);
+        let touched = false;
+
+        if (Array.isArray(lw.castByChat[ck])) {
+          lw.castByChat[ck] = lw.castByChat[ck].map((m) => {
+            if (m.id !== id) return m;
+            touched = true;
+            return { ...m, status: order[(order.indexOf(m.status) + 1) % order.length] };
+          });
+        }
+        if (!touched && Array.isArray(lw.autoByChat[ck])) {
+          lw.autoByChat[ck] = lw.autoByChat[ck].map((m) => {
+            if (m.id !== id) return m;
+            touched = true;
+            return {
+              ...m,
+              status: order[(order.indexOf(m.status) + 1) % order.length],
+              statusLocked: true,
+            };
+          });
+        }
+
+        if (touched) {
+          touchChatMeta(st, ck);
+          await persistLivingWorld(lw, userId, ck);
+        }
         ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
 
       case 'sd_del_cast': {
         const id = String(payload.id || '');
-        st.livingWorld.cast = st.livingWorld.cast.filter((m) => m.id !== id);
-        await persistLivingWorld(st.livingWorld, userId);
+        if (Array.isArray(lw.castByChat[ck])) {
+          lw.castByChat[ck] = lw.castByChat[ck].filter((m) => m.id !== id);
+        }
+        if (Array.isArray(lw.autoByChat[ck])) {
+          const target = lw.autoByChat[ck].find((m) => m.id === id);
+          if (target) {
+            const dis = new Set(Array.isArray(lw.dismissedByChat[ck]) ? lw.dismissedByChat[ck] : []);
+            dis.add(target.name.toLowerCase());
+            lw.dismissedByChat[ck] = Array.from(dis).slice(0, 60);
+            lw.autoByChat[ck] = lw.autoByChat[ck].filter((m) => m.id !== id);
+          }
+        }
+        touchChatMeta(st, ck);
+        await persistLivingWorld(lw, userId, ck);
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
+        break;
+      }
+
+      case 'sd_reset_dismissed': {
+        delete lw.dismissedByChat[ck];
+        touchChatMeta(st, ck);
+        await persistLivingWorld(lw, userId, ck);
         ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
