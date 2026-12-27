@@ -1,11 +1,13 @@
 /**
- * Silent Director + World Pulse + Anti-Slop Shield — Lumiverse Spindle Backend
+ * Silent Director v1.2.1 — Lumiverse Spindle Backend
  *
- * 1. One-Turn / Sticky Pacing & Tone Dials + Secret Whisper (auto-resets after reply).
- * 2. Zero-API-Call World Pulse (overheard voices, NPC-to-{{char}} lines, off-screen pings,
- *    spontaneous "let's go" pivots, ambient shifts) with anti-repeat & swipe-safe counters.
- * 3. Persistent Anti-Slop Shield (Light / Strict / Custom banned phrases) stored per user
- *    in `spindle.userStorage` so it stays active even when one-turn dials reset.
+ * 1. Client-side Living-World Pulse Clock (0 extra API calls):
+ *    Auto-rotates Overheard Voices -> Off-Screen Contact -> Spontaneous Pivot -> NPC -> {{char}},
+ *    with a Quiet vs. Public scene guard so intimate/sleeping scenes stay respectful.
+ * 2. Mini Scene Cast (`living_world.json` in `spindle.userStorage`):
+ *    Toggle recurring ties between Active (In Play), Off-Screen, and Muted.
+ * 3. One-Turn / Sticky Dials (4 Living-World + 6 Pacing/Tone) + Custom Templates + Secret Whisper.
+ * 4. Persistent Anti-Slop Shield (`antislop.json` in `spindle.userStorage`).
  *
  * Operator-scoped safe: isolates state per `userId` and replies with `frontendSessionId`.
  */
@@ -15,49 +17,88 @@ declare const spindle: any;
 interface DialDef {
   id: string;
   label: string;
+  group: 'world' | 'pacing';
   instruction: string;
 }
 
 const DIALS: DialDef[] = [
+  // Living-World Dials (4)
+  {
+    id: 'npc_to_char',
+    label: 'NPC -> Char',
+    group: 'world',
+    instruction:
+      'Bring in a nearby NPC (familiar friend, regular, coworker, or fitting staff member) who speaks directly TO {{char}}—not solely {{user}}—with a distinct cadence, one crisp spoken line, and their own agenda, then lets the moment move on.',
+  },
+  {
+    id: 'overheard_crowd',
+    label: 'Overheard Crowd',
+    group: 'world',
+    instruction:
+      'Avoid vague summaries like "quiet murmurs" or "background chatter." Render 1-2 concrete overheard spoken fragments from distinct passersby or nearby people with short visual or sound tags. Keep them passing texture unless {{char}} or {{user}} engages.',
+  },
+  {
+    id: 'push_outside',
+    label: 'Push Outside / Plan',
+    group: 'world',
+    instruction:
+      'Give {{char}} an unprompted, personality-true urge to shift momentum—suggesting stepping outside, grabbing coffee or food, heading to another spot, or changing rooms. Frame it as an offer or small motion without railroading {{user}}.',
+  },
+  {
+    id: 'offscreen_ping',
+    label: 'Off-Screen Ping',
+    group: 'world',
+    instruction:
+      'Include one crisp sign that life moves on off-screen: a buzzing phone with a short quoted text preview, a missed call, a reminder, or someone knocking/calling from outside—preferably from someone {{char}} knows—and let {{char}} react naturally.',
+  },
+
+  // Existing Pacing & Tone Dials (6)
   {
     id: 'slow_down',
     label: 'Slow Down / Linger',
+    group: 'pacing',
     instruction:
       'Slow the pacing down. Linger on sensory details, micro-expressions, silence, and emotional subtext rather than rushing the scene forward.',
   },
   {
     id: 'raise_tension',
     label: 'Raise Tension',
+    group: 'pacing',
     instruction:
       'Heighten the dramatic or emotional tension. Sharpen the stakes, undercurrents, proximity, or unspoken friction without breaking character.',
   },
   {
     id: 'more_dialogue',
     label: 'More Dialogue',
+    group: 'pacing',
     instruction:
       'Prioritize spoken dialogue, natural back-and-forth, and character-driven banter over long blocks of internal narration.',
   },
   {
     id: 'obstacle',
     label: 'Introduce an Obstacle',
+    group: 'pacing',
     instruction:
       'Introduce a small, organic complication, interruption, or unexpected hitch that forces the characters to react or adapt.',
   },
   {
     id: 'holds_back',
     label: 'Character Holds Back',
+    group: 'pacing',
     instruction:
       'Have the character show restraint, guardedness, or deflection—keeping their deeper feelings or true intent partially concealed beneath the surface.',
   },
   {
     id: 'soften_tone',
     label: 'Soften Tone',
+    group: 'pacing',
     instruction:
       'Soften the emotional atmosphere slightly. Allow a brief crack in the armor, quiet warmth, or understated vulnerability.',
   },
 ];
 
-const DIAL_MAP = new Map(DIALS.map((d) => [d.id, d]));
+const DIAL_MAP = new Map<string, DialDef>(DIALS.map((d) => [d.id, d]));
+const WORLD_DIAL_IDS = new Set<string>(DIALS.filter((d) => d.group === 'world').map((d) => d.id));
 
 type AntiSlopLevel = 'light' | 'strict' | 'custom';
 
@@ -74,34 +115,43 @@ interface CustomDial {
   instruction: string;
 }
 
-type PulseMode = 'off' | 'once' | 'auto';
-type PulseType = 'voices' | 'npc' | 'contact' | 'pivot' | 'atmosphere';
-
-const ALL_PULSE_TYPES: PulseType[] = ['voices', 'npc', 'contact', 'pivot', 'atmosphere'];
-const PULSE_TYPE_SET = new Set<string>(ALL_PULSE_TYPES);
-
-const PULSE_LABELS: Record<PulseType, string> = {
+type PulseKind = 'voices' | 'contact' | 'pivot' | 'npc_char';
+const VALID_PULSE_KINDS: PulseKind[] = ['voices', 'contact', 'pivot', 'npc_char'];
+const PULSE_LABELS: Record<PulseKind, string> = {
   voices: 'Voices',
-  npc: 'NPC → {{char}}',
-  contact: 'Ping',
+  contact: 'Contact',
   pivot: 'Pivot',
-  atmosphere: 'Ambient',
+  npc_char: 'NPC -> Char',
 };
 
-interface WorldPulseConfig {
-  mode: PulseMode;
-  every: number;
-  pool: PulseType[];
-  customNpcs: string[];
-  customSpots: string[];
+type CastStatus = 'active' | 'offscreen' | 'muted';
+
+interface SceneCastMember {
+  id: string;
+  name: string;
+  tie: string;
+  status: CastStatus;
 }
 
-interface ChatPulseState {
-  turnsSinceLast: number;
-  lastType: PulseType | null;
-  lastNpc: string | null;
-  lastSpot: string | null;
-  lastPrompt: string | null;
+interface LivingWorldConfig {
+  autoPulse: boolean;
+  interval: number;
+  quietGuard: boolean;
+  includeCast: boolean;
+  pulseQueue: PulseKind[];
+  cast: SceneCastMember[];
+}
+
+type SceneMode = 'quiet' | 'public' | 'neutral';
+
+interface ChatPulseTracker {
+  turnCount: number;
+  pulseIdx: number;
+  forcePulse: boolean;
+  forcedKind: PulseKind | null;
+  lastPulseKind: PulseKind | null;
+  lastFiredTurn: number;
+  lastSceneMode: SceneMode;
 }
 
 interface DirectorState {
@@ -110,8 +160,8 @@ interface DirectorState {
   sticky: boolean;
   antiSlop: AntiSlopConfig;
   customDials: CustomDial[];
-  worldPulse: WorldPulseConfig;
-  chatPulses: Map<string, ChatPulseState>;
+  livingWorld: LivingWorldConfig;
+  trackers: Map<string, ChatPulseTracker>;
   lastChatKey: string;
   loadedStorage: boolean;
 }
@@ -122,84 +172,25 @@ const DEFAULT_ANTISLOP: AntiSlopConfig = {
   customBans: [],
 };
 
-const DEFAULT_WORLD_PULSE: WorldPulseConfig = {
-  mode: 'off',
-  every: 3,
-  pool: [...ALL_PULSE_TYPES],
-  customNpcs: [],
-  customSpots: [],
+const DEFAULT_LIVING_WORLD: LivingWorldConfig = {
+  autoPulse: true,
+  interval: 4,
+  quietGuard: true,
+  includeCast: true,
+  pulseQueue: ['voices', 'contact', 'pivot', 'npc_char'],
+  cast: [],
 };
+
+const QUIET_SCENE_RE =
+  /\b(?:asleep|half-asleep|doz(?:e|ing|ed)|nap(?:ping)?|back to sleep|go to sleep|bedroom|under the (?:covers|blanket|sheets)|cuddle(?:s|d|ing)?|shower|bath(?:room)?|undress(?:ed|ing)?|naked|shirtless|tangled|mattress|pillow|curtains? drawn|locked door|private room|in bed|into bed)\b/gi;
+
+const PUBLIC_SCENE_RE =
+  /\b(?:crowd(?:s|ed)?|street(?:s)?|sidewalk|cafe|coffee|bar|pub|restaurant|diner|hallway|corridor|lobby|market|store|shop|mall|convenience|grocery|bakery|party|club|bus|train|station|subway|plaza|park|alley|elevator|table|counter|booth|campus|office|clinic|hospital|salon|gym|beach|queue|outside|walk(?:ing|ed)?)\b/gi;
 
 const userStates = new Map<string, DirectorState>();
 
 function keyOf(userId?: string): string {
   return userId ? String(userId) : '__default__';
-}
-
-function resolveChatKey(context: any): string {
-  const raw =
-    context?.chatId ??
-    context?.conversationId ??
-    context?.chat_id ??
-    context?.chat?.id ??
-    context?.threadId;
-  return raw ? String(raw) : '__default_chat__';
-}
-
-function getChatPulseState(st: DirectorState, chatKey?: string): ChatPulseState {
-  const ck = chatKey || st.lastChatKey || '__default_chat__';
-  let cs = st.chatPulses.get(ck);
-  if (!cs) {
-    cs = { turnsSinceLast: 0, lastType: null, lastNpc: null, lastSpot: null, lastPrompt: null };
-    st.chatPulses.set(ck, cs);
-  }
-  return cs;
-}
-
-function sanitizeStringList(raw: unknown, maxItems = 30, maxLen = 48): string[] {
-  let items: string[] = [];
-  if (Array.isArray(raw)) {
-    items = raw.map((x) => String(x || '').trim());
-  } else if (typeof raw === 'string') {
-    items = raw.split(',').map((x) => x.trim());
-  }
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of items) {
-    if (!item) continue;
-    const clipped = item.slice(0, maxLen);
-    const lower = clipped.toLowerCase();
-    if (seen.has(lower)) continue;
-    seen.add(lower);
-    out.push(clipped);
-    if (out.length >= maxItems) break;
-  }
-  return out;
-}
-
-function sanitizeWorldPulse(raw: any, fallback: WorldPulseConfig): WorldPulseConfig {
-  const mode: PulseMode =
-    raw?.mode === 'once' || raw?.mode === 'auto' || raw?.mode === 'off' ? raw.mode : fallback.mode;
-
-  const rawEvery = Number(raw?.every);
-  const every = Number.isFinite(rawEvery)
-    ? Math.max(1, Math.min(12, Math.round(rawEvery)))
-    : fallback.every;
-
-  const pool = Array.isArray(raw?.pool)
-    ? [
-        ...new Set<PulseType>(
-          raw.pool.map(String).filter((id: string): id is PulseType => PULSE_TYPE_SET.has(id)),
-        ),
-      ]
-    : [...fallback.pool];
-
-  const customNpcs =
-    raw && 'customNpcs' in raw ? sanitizeStringList(raw.customNpcs) : [...fallback.customNpcs];
-  const customSpots =
-    raw && 'customSpots' in raw ? sanitizeStringList(raw.customSpots) : [...fallback.customSpots];
-
-  return { mode, every, pool, customNpcs, customSpots };
 }
 
 function getStateSync(userId?: string): DirectorState {
@@ -212,13 +203,12 @@ function getStateSync(userId?: string): DirectorState {
       sticky: false,
       antiSlop: { ...DEFAULT_ANTISLOP, customBans: [] },
       customDials: [],
-      worldPulse: {
-        ...DEFAULT_WORLD_PULSE,
-        pool: [...ALL_PULSE_TYPES],
-        customNpcs: [],
-        customSpots: [],
+      livingWorld: {
+        ...DEFAULT_LIVING_WORLD,
+        pulseQueue: [...DEFAULT_LIVING_WORLD.pulseQueue],
+        cast: [],
       },
-      chatPulses: new Map(),
+      trackers: new Map<string, ChatPulseTracker>(),
       lastChatKey: '__default_chat__',
       loadedStorage: false,
     };
@@ -227,16 +217,88 @@ function getStateSync(userId?: string): DirectorState {
   return st;
 }
 
+function resolveChatKey(context: any, fallback?: string): string {
+  const raw =
+    context?.chatId ||
+    context?.conversationId ||
+    context?.chat_id ||
+    context?.sessionId ||
+    context?.characterName ||
+    fallback ||
+    '__default_chat__';
+  return String(raw).slice(0, 120);
+}
+
+function getTracker(st: DirectorState, chatKey: string): ChatPulseTracker {
+  let t = st.trackers.get(chatKey);
+  if (!t) {
+    t = {
+      turnCount: 0,
+      pulseIdx: 0,
+      forcePulse: false,
+      forcedKind: null,
+      lastPulseKind: null,
+      lastFiredTurn: -1,
+      lastSceneMode: 'neutral',
+    };
+    st.trackers.set(chatKey, t);
+  }
+  return t;
+}
+
+function clampInterval(v: unknown): number {
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n)) return 4;
+  return Math.max(2, Math.min(8, n));
+}
+
+function normalizePulseQueue(input: unknown): PulseKind[] {
+  if (!Array.isArray(input)) return [...DEFAULT_LIVING_WORLD.pulseQueue];
+  const validSet = new Set<string>(VALID_PULSE_KINDS);
+  const out: PulseKind[] = [];
+  for (const item of input) {
+    const s = String(item || '');
+    if (validSet.has(s) && out.indexOf(s as PulseKind) === -1) {
+      out.push(s as PulseKind);
+    }
+  }
+  return out.length ? out : [...DEFAULT_LIVING_WORLD.pulseQueue];
+}
+
+function normalizeCast(input: unknown): SceneCastMember[] {
+  if (!Array.isArray(input)) return [];
+  const out: SceneCastMember[] = [];
+  for (const item of input) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as any;
+    const name = String(raw.name || '').trim().slice(0, 28);
+    const tie = String(raw.tie || '').trim().slice(0, 120);
+    if (!name) continue;
+    const status: CastStatus =
+      raw.status === 'active' || raw.status === 'offscreen' || raw.status === 'muted'
+        ? raw.status
+        : 'offscreen';
+    out.push({
+      id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 48) : `npc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      tie,
+      status,
+    });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
 async function ensureState(userId?: string): Promise<DirectorState> {
   const st = getStateSync(userId);
   if (st.loadedStorage) return st;
 
   const uOpt = userId ? { userId } : {};
   try {
-    const [savedSlop, savedDials, savedPulse] = await Promise.all([
+    const [savedSlop, savedDials, savedWorld] = await Promise.all([
       spindle.userStorage.getJson('antislop.json', { fallback: null, ...uOpt }).catch(() => null),
       spindle.userStorage.getJson('custom_dials.json', { fallback: [], ...uOpt }).catch(() => []),
-      spindle.userStorage.getJson('world_pulse.json', { fallback: null, ...uOpt }).catch(() => null),
+      spindle.userStorage.getJson('living_world.json', { fallback: null, ...uOpt }).catch(() => null),
     ]);
 
     if (savedSlop && typeof savedSlop === 'object') {
@@ -264,8 +326,15 @@ async function ensureState(userId?: string): Promise<DirectorState> {
         .slice(0, 24);
     }
 
-    if (savedPulse && typeof savedPulse === 'object') {
-      st.worldPulse = sanitizeWorldPulse(savedPulse, DEFAULT_WORLD_PULSE);
+    if (savedWorld && typeof savedWorld === 'object') {
+      st.livingWorld = {
+        autoPulse: typeof savedWorld.autoPulse === 'boolean' ? savedWorld.autoPulse : true,
+        interval: clampInterval(savedWorld.interval),
+        quietGuard: typeof savedWorld.quietGuard === 'boolean' ? savedWorld.quietGuard : true,
+        includeCast: typeof savedWorld.includeCast === 'boolean' ? savedWorld.includeCast : true,
+        pulseQueue: normalizePulseQueue(savedWorld.pulseQueue),
+        cast: normalizeCast(savedWorld.cast),
+      };
     }
   } catch {
     // Ignore storage read errors on first run
@@ -284,60 +353,105 @@ async function persistCustomDials(customDials: CustomDial[], userId?: string) {
   await spindle.userStorage.setJson('custom_dials.json', customDials, { ...uOpt }).catch(() => {});
 }
 
-async function persistWorldPulse(worldPulse: WorldPulseConfig, userId?: string) {
+async function persistLivingWorld(livingWorld: LivingWorldConfig, userId?: string) {
   const uOpt = userId ? { userId } : {};
-  await spindle.userStorage.setJson('world_pulse.json', worldPulse, { ...uOpt }).catch(() => {});
+  await spindle.userStorage.setJson('living_world.json', livingWorld, { ...uOpt }).catch(() => {});
 }
 
-function pickRandomAvoid<T>(arr: T[], avoid: T | null): T {
-  const pool = arr.length > 1 && avoid !== null ? arr.filter((x) => x !== avoid) : arr;
-  return pool[Math.floor(Math.random() * pool.length)];
-}
-
-function composePulseInstruction(type: PulseType, npc: string, spot: string): string {
-  switch (type) {
-    case 'voices':
-      return 'Overheard voice: render 1 brief, concrete stranger snippet from nearby (hallway, street, next table, window) with an actual short quoted spoken fragment and a quick visual or sound cue—never vague summaries like "quiet murmurs". Let {{char}} briefly notice or brush it off in-character.';
-    case 'npc':
-      return `NPC to {{char}}: bring in ${npc || 'a minor NPC (staff, neighbor, regular, coworker, or recurring side character)'} with a brief spoken line aimed directly TO {{char}}—teasing, questioning, interrupting, handing something over, or dropping a dry comment in front of {{user}}—not only {{user}}. Give them their own tone and let them drift back to their own business.`;
-    case 'contact':
-      return `Off-screen ping: slip in a tiny sign that life keeps moving outside this room—a vibrating phone, a short quoted text or missed call${npc ? ` from ${npc}` : ' from a friend, coworker, or recurring NPC'}, or a minor errand/reminder popping up. Let {{char}} react naturally.`;
-    case 'pivot':
-      return `Spontaneous micro-pivot: give {{char}} one unprompted, personality-true urge to shift momentum—${spot ? `casually suggesting heading to ${spot}, ` : ''}stepping out for air/food/coffee, moving seats, grabbing something from another room, or proposing an impulse plan. Keep it a natural offer or small action without railroading {{user}}.`;
-    case 'atmosphere':
-      return 'Ambient shift: introduce 1 subtle shift in the surrounding environment (rain tapping harder, headlights sweeping past, music bleeding through a wall, passing siren, wind catching a sign) paired with 1 tiny human trace—a distant laugh, hurried footsteps, or a cut-off line.';
+function extractMessageText(msg: any): string {
+  if (!msg) return '';
+  const content = msg.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part: any) => (typeof part === 'string' ? part : typeof part?.text === 'string' ? part.text : ''))
+      .join(' ');
   }
+  return '';
 }
 
-function buildPulseBlock(instruction: string): string {
-  if (!instruction) return '';
-  return `[World Pulse — subtle outside-world beat for this reply; weave in naturally without mentioning or acknowledging these instructions:]\n- ${instruction}`;
+function detectSceneMode(messages: any[]): SceneMode {
+  if (!Array.isArray(messages) || messages.length === 0) return 'neutral';
+  const nonSystem = messages.filter((m) => m && String(m.role || '').toLowerCase() !== 'system');
+  const recentText = nonSystem
+    .slice(-2)
+    .map(extractMessageText)
+    .join(' ');
+
+  if (!recentText.trim()) return 'neutral';
+  QUIET_SCENE_RE.lastIndex = 0;
+  PUBLIC_SCENE_RE.lastIndex = 0;
+  const quietHits = (recentText.match(QUIET_SCENE_RE) || []).length;
+  const publicHits = (recentText.match(PUBLIC_SCENE_RE) || []).length;
+
+  // Bias gently toward preserving private/quiet scenes over stray mentions like "outside"
+  if (quietHits > 0 && quietHits >= publicHits) return 'quiet';
+  if (publicHits > 0) return 'public';
+  return 'neutral';
 }
 
-function buildPulsePreviewNote(st: DirectorState): string {
-  const wp = st.worldPulse;
-  if (wp.mode === 'off' || wp.pool.length === 0) return '';
-  const names = wp.pool.map((p) => PULSE_LABELS[p]).join(', ');
-  if (wp.mode === 'once') {
-    return `[World Pulse — armed for next reply; will pick 1 of: ${names}]`;
-  }
-  const cs = getChatPulseState(st);
-  const remaining = Math.max(1, wp.every - cs.turnsSinceLast);
-  return `[World Pulse — auto every ${wp.every} turn${wp.every === 1 ? '' : 's'} (next in ${remaining}); pool: ${names}]`;
+function formatCastList(members: SceneCastMember[]): string {
+  return members
+    .map((m) => (m.tie ? `${m.name} (${m.tie})` : m.name))
+    .join('; ');
 }
 
-function buildDialsBlock(st: DirectorState): string {
+function buildSceneCastBlock(cfg: LivingWorldConfig): string {
+  if (!cfg.includeCast || !cfg.cast.length) return '';
+  const active = cfg.cast.filter((m) => m.status === 'active');
+  const offscreen = cfg.cast.filter((m) => m.status === 'offscreen');
+  if (!active.length && !offscreen.length) return '';
+
   const lines: string[] = [];
-  for (const id of st.activeDials) {
-    const def = DIAL_MAP.get(id) || st.customDials.find((d) => d.id === id);
-    if (def) lines.push(`- ${def.instruction}`);
+  if (active.length) {
+    lines.push(`- In-play/nearby ties: ${formatCastList(active)}.`);
+  }
+  if (offscreen.length) {
+    lines.push(`- Off-screen ties (may text, call, or come up organically): ${formatCastList(offscreen)}.`); } return `[Scene Cast — recurring people in {{char}}'s world; keep their own voices & agendas:]\n${lines.join('\n')}`;
+}
+
+function buildPulseBlock(kind: PulseKind, sceneMode: SceneMode, cfg: LivingWorldConfig): string {
+  const isQuiet = cfg.quietGuard && sceneMode === 'quiet';
+  const activeNames = cfg.cast.filter((m) => m.status === 'active').map((m) => m.name);
+  const offNames = cfg.cast.filter((m) => m.status === 'offscreen').map((m) => m.name);
+  const activeHint = activeNames.length ? ` (e.g., ${activeNames.slice(0, 3).join(', ')})` : ''; const offHint = offNames.length ? ` (e.g., ${offNames.slice(0, 3).join(', ')})` : '';
+
+  let body = '';
+  switch (kind) {
+    case 'voices':
+      body = isQuiet
+        ? 'Preserve the private setting, but let one faint thread from beyond the bubble slip in—muffled chatter in the hall, someone passing the window, or a neighbor downstairs—with one short quoted spoken fragment and a brief sound/visual cue. Let {{char}} briefly notice or ignore it in-character.'
+        : 'Do NOT compress nearby people into vague summaries like "quiet murmurs" or "people chatted." Slip in 1-2 concrete overheard fragments from distinct people nearby, each with a quick visual tag and a short quoted line (mid-thought feels real). Invent fresh strangers and words; keep them passing texture unless {{char}} or {{user}} reacts.';
+      break;
+
+    case 'contact':
+      body = isQuiet
+        ? `Break the sealed bubble gently with one small off-screen trace: a phone lighting up face-down, a muted buzz with a short quoted text preview, a missed call, or a brief knock from someone {{char}} knows${offHint}. Have {{char}} react naturally in-character.`
+        : `Slip in one small sign that life keeps moving off-screen: a buzzing phone with a short quoted text preview, a missed call, a reminder, or an errand ping from someone {{char}} knows${offHint || activeHint}. Have {{char}} react naturally—groaning, muttering, brushing it off, or mentioning who it is.`;
+      break;
+
+    case 'pivot':
+      body = isQuiet
+        ? 'Give {{char}} one unprompted, low-pressure impulse that fits their personality and the private mood—getting water or food, stepping to the window/balcony for air, pitching a casual spot to hit later or tomorrow, or switching things up—framed as an offer or small motion, never railroading {{user}}.'
+        : 'Give {{char}} one unprompted, personality-true urge to shift momentum—suggesting a nearby spot, stepping outside for air/coffee/food, pulling {{user}} down a side street, or pitching an impulse plan. Keep it natural—an offer or small action, not railroading {{user}}.';
+      break;
+
+    case 'npc_char':
+      if (isQuiet) {
+        body = `Keep the private room intact: instead of dropping a stranger inside, have a known tie${offHint || activeHint} reach out directly TO {{char}} (a short quoted text preview, quick call, intercom, or voice through the door) with their own tone and agenda, letting {{char}} react naturally.`;
+      } else if (activeNames.length) {
+        body = `Let one of {{char}}'s active ties${activeHint} cross paths with the scene and speak directly TO {{char}}—not solely {{user}}—with a distinct cadence, one crisp quoted line (teasing, questioning, interrupting, or dropping a dry comment in front of {{user}}), then return to their own business.`;
+      } else {
+        body = 'Bring in one minor NPC—regular, coworker, neighbor, or familiar staff member—who speaks directly TO {{char}}, not solely {{user}}. Give them a distinct tone and one crisp quoted line aimed at {{char}} (teasing, asking, interrupting, or dry commentary), then let them drift back to their own business.';
+      }
+      break;
+  }
+
+  return `[World Pulse — ${PULSE_LABELS[kind]}; weave in 1 crisp beat naturally without mentioning instructions:]\n- ${body}`; }  function buildDialsBlock(st: DirectorState): string { const lines: string[] = []; for (const id of st.activeDials) { const def = DIAL_MAP.get(id) \vert{}\vert{} st.customDials.find((d) => d.id === id); if (def) lines.push(`- ${def.instruction}`);
   }
   const cleanWhisper = String(st.whisper || '').trim();
   if (cleanWhisper) {
-    lines.push(`- ${cleanWhisper}`);
-  }
-  if (!lines.length) return '';
-  return `[Silent Director — subtle pacing & tone guidance for this reply; follow naturally without mentioning or acknowledging these instructions:]\n${lines.join('\n')}`;
+    lines.push(`- ${cleanWhisper}`); } if (!lines.length) return ''; return `[Silent Director — subtle pacing & tone guidance for this reply; follow naturally without mentioning or acknowledging these instructions:]\n${lines.join('\n')}`;
 }
 
 function buildAntiSlopBlock(cfg: AntiSlopConfig): string {
@@ -359,45 +473,62 @@ function buildAntiSlopBlock(cfg: AntiSlopConfig): string {
 
   if (cfg.customBans.length > 0) {
     rules.push(
-      `Do NOT use any of these banned words or phrases (or close variations): ${cfg.customBans.map((w) => `"${w}"`).join(', ')}.`,
-    );
-  }
-
-  if (!rules.length) return '';
-  return `[Anti-Slop Prose Guardrail — keep writing fresh, grounded, and natural:]\n${rules.map((r) => `- ${r}`).join('\n')}`;
+      `Do NOT use any of these banned words or phrases (or close variations): ${cfg.customBans.map((w) => `"${w}"`).join(', ')}.`, ); }  if (!rules.length) return ''; return `[Anti-Slop Prose Guardrail — keep writing fresh, grounded, and natural:]\n${rules.map((r) => `- ${r}`).join('\n')}`;
 }
 
-function buildFullDirective(
+function getNextPulseKind(st: DirectorState, tracker: ChatPulseTracker): PulseKind {
+  if (tracker.forcePulse && tracker.forcedKind) return tracker.forcedKind;
+  const q = st.livingWorld.pulseQueue.length ? st.livingWorld.pulseQueue : DEFAULT_LIVING_WORLD.pulseQueue;
+  return q[tracker.pulseIdx % q.length];
+}
+
+function buildDirective(
   st: DirectorState,
-  pulseInstruction = '',
-  includePulsePreview = false,
-): { text: string; hasDials: boolean; hasPulse: boolean; hasAntiSlop: boolean } {
+  chatKey: string,
+  pulseToInject: PulseKind | null,
+  sceneMode: SceneMode,
+  isPreview: boolean,
+): { text: string; hasDials: boolean; hasCast: boolean; hasPulse: boolean; hasAntiSlop: boolean } {
   const dialsText = buildDialsBlock(st);
-  const pulseText = pulseInstruction
-    ? buildPulseBlock(pulseInstruction)
-    : includePulsePreview
-      ? buildPulsePreviewNote(st)
-      : '';
+  const castText = buildSceneCastBlock(st.livingWorld);
+  const pulseText = pulseToInject ? buildPulseBlock(pulseToInject, sceneMode, st.livingWorld) : '';
   const slopText = buildAntiSlopBlock(st.antiSlop);
-  const parts = [dialsText, pulseText, slopText].filter(Boolean);
+
+  const parts = [castText, dialsText, pulseText, slopText].filter(Boolean);
+
+  if (isPreview && !pulseToInject && st.livingWorld.autoPulse) {
+    const tracker = getTracker(st, chatKey);
+    const turnsLeft = Math.max(1, st.livingWorld.interval - tracker.turnCount);
+    const nextKind = getNextPulseKind(st, tracker);
+    parts.push(`[Auto-Pulse Preview: fires in ${turnsLeft} ${turnsLeft === 1 ? 'reply' : 'replies'} ->${PULSE_LABELS[nextKind]}]`);
+  }
+
   return {
     text: parts.join('\n\n'),
     hasDials: Boolean(dialsText),
-    hasPulse: Boolean(pulseInstruction),
+    hasCast: Boolean(castText),
+    hasPulse: Boolean(pulseText),
     hasAntiSlop: Boolean(slopText),
   };
 }
 
-function serializeState(st: DirectorState) {
-  const cs = getChatPulseState(st);
-  const wp = st.worldPulse;
-  const turnsUntilNext =
-    wp.mode === 'once'
-      ? 1
-      : wp.mode === 'auto' && wp.pool.length > 0
-        ? Math.max(1, wp.every - cs.turnsSinceLast)
-        : 0;
+function buildPreview(st: DirectorState, chatKey?: string): string {
+  const ck = chatKey || st.lastChatKey || '__default_chat__';
+  const tracker = getTracker(st, ck);
+  const turnsLeft = Math.max(1, st.livingWorld.interval - tracker.turnCount);
+  const hasManualWorld = st.activeDials.some((id) => WORLD_DIAL_IDS.has(id));
+  const dueNow =
+    tracker.forcePulse ||
+    (st.livingWorld.autoPulse && !hasManualWorld && turnsLeft === 1);
+  const pulsePreviewKind = dueNow ? getNextPulseKind(st, tracker) : null;
+  return buildDirective(st, ck, pulsePreviewKind, tracker.lastSceneMode, true).text;
+}
 
+function serializeState(st: DirectorState, chatKey?: string) {
+  const ck = chatKey || st.lastChatKey || '__default_chat__';
+  const tracker = getTracker(st, ck);
+  const nextKind = getNextPulseKind(st, tracker);
+  const turnsLeft = Math.max(1, st.livingWorld.interval - tracker.turnCount);
   return {
     activeDials: [...st.activeDials],
     whisper: st.whisper,
@@ -408,15 +539,23 @@ function serializeState(st: DirectorState) {
       level: st.antiSlop.level,
       customBans: [...st.antiSlop.customBans],
     },
-    worldPulse: {
-      mode: wp.mode,
-      every: wp.every,
-      pool: [...wp.pool],
-      customNpcs: [...wp.customNpcs],
-      customSpots: [...wp.customSpots],
-      turnsSinceLast: cs.turnsSinceLast,
-      turnsUntilNext,
-      lastType: cs.lastType,
+    livingWorld: {
+      autoPulse: st.livingWorld.autoPulse,
+      interval: st.livingWorld.interval,
+      quietGuard: st.livingWorld.quietGuard,
+      includeCast: st.livingWorld.includeCast,
+      pulseQueue: [...st.livingWorld.pulseQueue],
+      cast: st.livingWorld.cast.map((m) => ({ ...m })),
+    },
+    pulseStatus: {
+      turnCount: tracker.turnCount,
+      interval: st.livingWorld.interval,
+      turnsLeft,
+      nextKind,
+      forcePulse: tracker.forcePulse,
+      forcedKind: tracker.forcedKind,
+      lastPulseKind: tracker.lastPulseKind,
+      lastSceneMode: tracker.lastSceneMode,
     },
   };
 }
@@ -426,115 +565,94 @@ function replyTo(payload: Record<string, unknown>, userId?: string, frontendSess
   spindle.sendToFrontend(payload, userId, opts);
 }
 
-// Prompt interceptor: injects active Silent Director dials, World Pulse beat, and/or Anti-Slop Shield
+// Prompt interceptor: injects Scene Cast, Silent Director dials, World Pulse, and/or Anti-Slop Shield at prompt tail
 spindle.registerInterceptor(async (messages: any[], context: any) => {
   const targetUserId = context?.userId ? String(context.userId) : undefined;
   const st = await ensureState(targetUserId);
+  const chatKey = resolveChatKey(context, st.lastChatKey);
+  st.lastChatKey = chatKey;
+  const tracker = getTracker(st, chatKey);
 
   const genType = String(context?.generationType || '').toLowerCase();
-  const isDryRun = genType === 'dry_run' || Boolean(context?.dryRun);
-  const isSwipeOrRegen =
-    genType === 'swipe' || genType === 'regenerate' || genType === 'regen';
-  const isSkipPulseGen = genType === 'impersonate' || genType === 'continue';
+  const isDryRun =
+    genType === 'dry_run' ||
+    genType === 'impersonate' ||
+    genType === 'quiet' ||
+    Boolean(context?.dryRun);
+  const isRetry = genType === 'regenerate' || genType === 'swipe';
 
-  const chatKey = resolveChatKey(context);
-  if (!isDryRun) st.lastChatKey = chatKey;
-  const cs = getChatPulseState(st, chatKey);
+  const sceneMode = detectSceneMode(messages);
+  const queue = st.livingWorld.pulseQueue.length ? st.livingWorld.pulseQueue : DEFAULT_LIVING_WORLD.pulseQueue;
+  const hasManualWorldDial = st.activeDials.some((id) => WORLD_DIAL_IDS.has(id));
 
-  // ---------- World Pulse selection (zero extra LLM calls) ----------
-  let pulseInstruction = '';
+  let pulseToInject: PulseKind | null = null;
   let shouldPushState = false;
-  let pulseOnceConsumed = false;
-  const wp = st.worldPulse;
+  let consumedDials = false;
 
-  if (isDryRun) {
-    if (wp.mode !== 'off' && wp.pool.length > 0) {
-      if (wp.mode === 'once' || cs.turnsSinceLast + 1 >= wp.every) {
-        const previewType = pickRandomAvoid(wp.pool, cs.lastType);
-        pulseInstruction = composePulseInstruction(
-          previewType,
-          wp.customNpcs.length ? pickRandomAvoid(wp.customNpcs, cs.lastNpc) : '',
-          wp.customSpots.length ? pickRandomAvoid(wp.customSpots, cs.lastSpot) : '',
-        );
-      }
-    }
-  } else if (isSwipeOrRegen) {
-    // Re-use the exact same pulse on swipes/regens so a one-turn pulse isn't lost
-    if (cs.lastPrompt) {
-      pulseInstruction = cs.lastPrompt;
-    }
-  } else if (!isSkipPulseGen) {
-    if (wp.mode === 'once' && wp.pool.length > 0) {
-      const chosen = pickRandomAvoid(wp.pool, cs.lastType);
-      const chosenNpc =
-        (chosen === 'npc' || chosen === 'contact') && wp.customNpcs.length
-          ? pickRandomAvoid(wp.customNpcs, cs.lastNpc)
-          : '';
-      const chosenSpot =
-        chosen === 'pivot' && wp.customSpots.length
-          ? pickRandomAvoid(wp.customSpots, cs.lastSpot)
-          : '';
-
-      pulseInstruction = composePulseInstruction(chosen, chosenNpc, chosenSpot);
-      cs.lastType = chosen;
-      if (chosenNpc) cs.lastNpc = chosenNpc;
-      if (chosenSpot) cs.lastSpot = chosenSpot;
-      cs.lastPrompt = pulseInstruction;
-      cs.turnsSinceLast = 0;
-
-      wp.mode = 'off';
-      pulseOnceConsumed = true;
-      shouldPushState = true;
-    } else if (wp.mode === 'auto' && wp.pool.length > 0) {
-      if (cs.turnsSinceLast + 1 >= wp.every) {
-        const chosen = pickRandomAvoid(wp.pool, cs.lastType);
-        const chosenNpc =
-          (chosen === 'npc' || chosen === 'contact') && wp.customNpcs.length
-            ? pickRandomAvoid(wp.customNpcs, cs.lastNpc)
-            : '';
-        const chosenSpot =
-          chosen === 'pivot' && wp.customSpots.length
-            ? pickRandomAvoid(wp.customSpots, cs.lastSpot)
-            : '';
-
-        pulseInstruction = composePulseInstruction(chosen, chosenNpc, chosenSpot);
-        cs.lastType = chosen;
-        if (chosenNpc) cs.lastNpc = chosenNpc;
-        if (chosenSpot) cs.lastSpot = chosenSpot;
-        cs.lastPrompt = pulseInstruction;
-        cs.turnsSinceLast = 0;
-      } else {
-        cs.turnsSinceLast += 1;
-        cs.lastPrompt = null;
+  if (tracker.forcePulse) {
+    pulseToInject = tracker.forcedKind || queue[tracker.pulseIdx % queue.length];
+    if (!isDryRun) {
+      const usedRotation = !tracker.forcedKind;
+      tracker.lastPulseKind = pulseToInject;
+      tracker.lastFiredTurn = 0;
+      tracker.forcePulse = false;
+      tracker.forcedKind = null;
+      tracker.turnCount = 0;
+      if (usedRotation) {
+        tracker.pulseIdx = (tracker.pulseIdx + 1) % queue.length;
       }
       shouldPushState = true;
+    }
+  } else if (isRetry && tracker.turnCount === 0 && tracker.lastPulseKind && tracker.lastFiredTurn >= 0) {
+    // Keep same pulse on swipe/regenerate instead of skipping ahead
+    pulseToInject = tracker.lastPulseKind;
+  } else if (st.livingWorld.autoPulse) {
+    if (hasManualWorldDial) {
+      // Avoid stacking an auto-pulse on top of a manual Living-World dial
+      if (!isDryRun && !isRetry) {
+        tracker.turnCount = 0;
+        shouldPushState = true;
+      }
+    } else if (isDryRun || isRetry) {
+      if (tracker.turnCount + 1 >= st.livingWorld.interval) {
+        pulseToInject = queue[tracker.pulseIdx % queue.length];
+      }
     } else {
-      cs.lastPrompt = null;
+      tracker.turnCount += 1;
+      if (tracker.turnCount >= st.livingWorld.interval) {
+        pulseToInject = queue[tracker.pulseIdx % queue.length];
+        tracker.lastPulseKind = pulseToInject;
+        tracker.lastFiredTurn = tracker.turnCount;
+        tracker.turnCount = 0;
+        tracker.pulseIdx = (tracker.pulseIdx + 1) % queue.length;
+      }
+      shouldPushState = true;
     }
   }
 
-  const built = buildFullDirective(st, pulseInstruction, false);
-
-  // Auto-reset ONLY the one-turn dials/whisper after a real generation; Anti-Slop stays persistent
-  let dialsConsumed = false;
-  if (!isDryRun && !st.sticky && built.hasDials) {
-    st.activeDials = [];
-    st.whisper = '';
-    dialsConsumed = true;
+  if (!isDryRun && tracker.lastSceneMode !== sceneMode) {
+    tracker.lastSceneMode = sceneMode;
     shouldPushState = true;
   }
 
-  if (pulseOnceConsumed) {
-    await persistWorldPulse(st.worldPulse, targetUserId);
+  const built = buildDirective(st, chatKey, pulseToInject, sceneMode, false);
+
+  // Auto-reset ONLY one-turn dials/whisper after a real generation; Anti-Slop & Living-World stay persistent
+  if (!isDryRun && !st.sticky && built.hasDials) {
+    st.activeDials = [];
+    st.whisper = '';
+    consumedDials = true;
+    shouldPushState = true;
   }
 
-  if (shouldPushState && !isDryRun) {
+  if (shouldPushState) {
     spindle.sendToFrontend(
       {
         type: 'sd_state_push',
-        state: serializeState(st),
-        preview: buildFullDirective(st, '', true).text,
-        consumed: dialsConsumed || pulseOnceConsumed,
+        state: serializeState(st, chatKey),
+        preview: buildPreview(st, chatKey),
+        consumed: consumedDials,
+        pulsed: pulseToInject,
       },
       targetUserId,
     );
@@ -549,45 +667,26 @@ spindle.registerInterceptor(async (messages: any[], context: any) => {
 
   const labelParts: string[] = [];
   if (built.hasDials) labelParts.push('Silent Director');
-  if (built.hasPulse) labelParts.push('World Pulse');
-  if (built.hasAntiSlop) labelParts.push('Anti-Slop');
-
-  return {
-    messages: nextMessages,
-    breakdown: [
-      {
-        messageIndex: insertIdx,
-        name: labelParts.join(' + ') || 'Silent Director',
-      },
-    ],
-  };
-}, 90);
-
-spindle.onFrontendMessage(async (payload: any, userId?: string, frontendSessionId?: string) => {
-  if (!payload || typeof payload !== 'object' || !payload.type) return;
-  const reqId = payload.reqId;
-
-  const ok = (data: unknown) => replyTo({ type: 'sd_res', reqId, ok: true, data }, userId, frontendSessionId);
-  const fail = (err: unknown) => {
-    const message = err instanceof Error ? err.message : String(err);
-    spindle.log?.error?.(`[Silent Director] ${payload.type} failed:`, err);
+  if (built.hasPulse) labelParts.push(`Pulse: ${PULSE_LABELS[pulseToInject!]}`); else if (built.hasCast) labelParts.push('Scene Cast'); if (built.hasAntiSlop) labelParts.push('Anti-Slop');  return { messages: nextMessages, breakdown: [ { messageIndex: insertIdx, name: labelParts.join(' + ') \vert{}\vert{} 'Silent Director', }, ], }; }, 90);  spindle.onFrontendMessage(async (payload: any, userId?: string, frontendSessionId?: string) => { if (!payload \vert{}\vert{} typeof payload !== 'object' \vert{}\vert{} !payload.type) return; const reqId = payload.reqId;  const ok = (data: unknown) => replyTo({ type: 'sd_res', reqId, ok: true, data }, userId, frontendSessionId); const fail = (err: unknown) => { const message = err instanceof Error ? err.message : String(err); spindle.log?.error?.(`[Silent Director] ${payload.type} failed:`, err);
     replyTo({ type: 'sd_res', reqId, ok: false, error: message }, userId, frontendSessionId);
   };
 
   try {
     const st = await ensureState(userId);
+    const ck = st.lastChatKey || '__default_chat__';
+
     switch (payload.type) {
       case 'sd_get': {
-        ok({ state: serializeState(st), preview: buildFullDirective(st, '', true).text });
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
 
       case 'sd_set_dials': {
         if (Array.isArray(payload.activeDials)) {
           const customIds = new Set(st.customDials.map((d) => d.id));
-          st.activeDials = [
-            ...new Set(payload.activeDials.map(String).filter((id: string) => DIAL_MAP.has(id) || customIds.has(id))),
-          ];
+          st.activeDials = Array.from(
+            new Set(payload.activeDials.map(String).filter((id: string) => DIAL_MAP.has(id) || customIds.has(id))),
+          );
         }
         if (typeof payload.whisper === 'string') {
           st.whisper = payload.whisper.slice(0, 280);
@@ -595,7 +694,7 @@ spindle.onFrontendMessage(async (payload: any, userId?: string, frontendSessionI
         if (typeof payload.sticky === 'boolean') {
           st.sticky = payload.sticky;
         }
-        ok({ state: serializeState(st), preview: buildFullDirective(st, '', true).text });
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
 
@@ -614,7 +713,7 @@ spindle.onFrontendMessage(async (payload: any, userId?: string, frontendSessionI
         };
         st.customDials = [...st.customDials, newDial].slice(0, 24);
         await persistCustomDials(st.customDials, userId);
-        ok({ state: serializeState(st), preview: buildFullDirective(st, '', true).text });
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
 
@@ -623,14 +722,95 @@ spindle.onFrontendMessage(async (payload: any, userId?: string, frontendSessionI
         st.customDials = st.customDials.filter((d) => d.id !== id);
         st.activeDials = st.activeDials.filter((x) => x !== id);
         await persistCustomDials(st.customDials, userId);
-        ok({ state: serializeState(st), preview: buildFullDirective(st, '', true).text });
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
 
       case 'sd_clear_dials': {
         st.activeDials = [];
         st.whisper = '';
-        ok({ state: serializeState(st), preview: buildFullDirective(st, '', true).text });
+        const t = getTracker(st, ck);
+        t.forcePulse = false;
+        t.forcedKind = null;
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
+        break;
+      }
+
+      case 'sd_set_living_world': {
+        const raw = payload.livingWorld || {};
+        st.livingWorld = {
+          autoPulse: typeof raw.autoPulse === 'boolean' ? raw.autoPulse : st.livingWorld.autoPulse,
+          interval: raw.interval !== undefined ? clampInterval(raw.interval) : st.livingWorld.interval,
+          quietGuard: typeof raw.quietGuard === 'boolean' ? raw.quietGuard : st.livingWorld.quietGuard,
+          includeCast: typeof raw.includeCast === 'boolean' ? raw.includeCast : st.livingWorld.includeCast,
+          pulseQueue: raw.pulseQueue !== undefined ? normalizePulseQueue(raw.pulseQueue) : st.livingWorld.pulseQueue,
+          cast: raw.cast !== undefined ? normalizeCast(raw.cast) : st.livingWorld.cast,
+        };
+        const t = getTracker(st, ck);
+        if (t.turnCount >= st.livingWorld.interval) {
+          t.turnCount = st.livingWorld.interval - 1;
+        }
+        await persistLivingWorld(st.livingWorld, userId);
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
+        break;
+      }
+
+      case 'sd_force_pulse': {
+        const t = getTracker(st, ck);
+        const validSet = new Set<string>(VALID_PULSE_KINDS);
+        const reqKind = typeof payload.kind === 'string' && validSet.has(payload.kind)
+          ? (payload.kind as PulseKind)
+          : null;
+
+        if (t.forcePulse && (t.forcedKind || null) === reqKind) {
+          t.forcePulse = false;
+          t.forcedKind = null;
+        } else {
+          t.forcePulse = true;
+          t.forcedKind = reqKind;
+        }
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
+        break;
+      }
+
+      case 'sd_add_cast': {
+        const name = String(payload.name || '').trim().slice(0, 28);
+        const tie = String(payload.tie || '').trim().slice(0, 120);
+        const status: CastStatus =
+          payload.status === 'active' || payload.status === 'offscreen' || payload.status === 'muted'
+            ? payload.status
+            : 'offscreen';
+        if (!name) throw new Error('A character/NPC name is required.');
+        const member: SceneCastMember = {
+          id: `npc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name,
+          tie,
+          status,
+        };
+        st.livingWorld.cast = [...st.livingWorld.cast, member].slice(0, 12);
+        await persistLivingWorld(st.livingWorld, userId);
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
+        break;
+      }
+
+      case 'sd_cycle_cast': {
+        const id = String(payload.id || '');
+        const order: CastStatus[] = ['active', 'offscreen', 'muted'];
+        st.livingWorld.cast = st.livingWorld.cast.map((m) => {
+          if (m.id !== id) return m;
+          const next = order[(order.indexOf(m.status) + 1) % order.length];
+          return { ...m, status: next };
+        });
+        await persistLivingWorld(st.livingWorld, userId);
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
+        break;
+      }
+
+      case 'sd_del_cast': {
+        const id = String(payload.id || '');
+        st.livingWorld.cast = st.livingWorld.cast.filter((m) => m.id !== id);
+        await persistLivingWorld(st.livingWorld, userId);
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
 
@@ -648,30 +828,7 @@ spindle.onFrontendMessage(async (payload: any, userId?: string, frontendSessionI
           customBans: nextBans,
         };
         await persistAntiSlop(st.antiSlop, userId);
-        ok({ state: serializeState(st), preview: buildFullDirective(st, '', true).text });
-        break;
-      }
-
-      case 'sd_set_pulse': {
-        const prevMode = st.worldPulse.mode;
-        st.worldPulse = sanitizeWorldPulse(payload.worldPulse || {}, st.worldPulse);
-        if (prevMode !== 'auto' && st.worldPulse.mode === 'auto') {
-          const cs = getChatPulseState(st);
-          cs.turnsSinceLast = 0;
-        }
-        await persistWorldPulse(st.worldPulse, userId);
-        ok({ state: serializeState(st), preview: buildFullDirective(st, '', true).text });
-        break;
-      }
-
-      case 'sd_reset_pulse': {
-        const cs = getChatPulseState(st);
-        cs.turnsSinceLast = 0;
-        cs.lastType = null;
-        cs.lastNpc = null;
-        cs.lastSpot = null;
-        cs.lastPrompt = null;
-        ok({ state: serializeState(st), preview: buildFullDirective(st, '', true).text });
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
 
