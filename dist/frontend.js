@@ -1,5 +1,8 @@
 /**
- * Silent Director v1.2.7 — Lumiverse Spindle Frontend (dist/frontend.js)
+ * Silent Director v1.2.8 — Lumiverse Spindle Frontend (dist/frontend.js)
+ *
+ * Hotfix v1.2.8:
+ * - Removes stray dangling `let ` line left over from v1.2.7 edit that prevented the ES module from parsing.
  *
  * Updates in v1.2.7:
  * - Zero top-bar icon flicker on Regen / swipe:
@@ -15,7 +18,7 @@
  * - Cleans up unused CSS/dead UI branches while keeping every feature intact.
  */
 
-const EXPECTED_BACKEND = '1.2.7';
+const EXPECTED_BACKEND = '1.2.8';
 
 const TOPBAR_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
@@ -1116,7 +1119,6 @@ export function setup(ctx) {
   let mountTimer = null;
   let mountTimer2 = null;
   let healthInterval = null;
-  let 
   let silentGetFailCount = 0;
 
   function recomputeLocalPulseStatus() {
