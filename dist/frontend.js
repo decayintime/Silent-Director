@@ -1,5 +1,16 @@
 /**
- * Silent Director v1.3.1 — Lumiverse Spindle Frontend (dist/frontend.js)
+ * Silent Director v1.3.2 — Lumiverse Spindle Frontend (dist/frontend.js)
+ *
+ * Hotfix v1.3.2:
+ * - Fixes unpressable controls inside scrollable Liquid Glass dropdown on mobile WebView:
+ *   - Flattens `.sd-dropdown` (removes `transform`/`brightness()`/heavy stacked inset shadows)
+ *     and lifts it to `z-index: 41051` so compositor hit-testing stays aligned with visible buttons.
+ *   - Keeps Liquid Glass translucent & crisp with lighter GPU blur (`12px` frosted / `8px` clear).
+ *   - Adds drag-safe `touchend` tap fallback (ignores drags >10px & native inputs, dedupes late clicks)
+ *     so buttons work even if WebView drops synthetic `click` events inside scrollable overlays.
+ *   - Guards `handleOverlayTap` with `try/catch` displaying any error in `#sd_warn`.
+ *   - Skips background `mountIntoTopBar()` & `onAnyTap` DOM churn while dropdown is open.
+ *   - Cleans up ALL stale `#sd_overlay`/`#sd_styles` nodes via `querySelectorAll`.
  *
  * Hotfix v1.3.1:
  * - Pairs with backend v1.3.1 (fixes `st.themePrefs` crash in `getStateSync()`).
@@ -20,7 +31,7 @@
  * - Keeps 100% of v1.2.8's flicker-free regen top-bar mounting & full persistence.
  */
 
-const EXPECTED_BACKEND = '1.3.1';
+const EXPECTED_BACKEND = '1.3.2';
 
 const TOPBAR_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
@@ -166,8 +177,8 @@ const STYLE_CSS = `
   --sd-backdrop: rgba(0, 0, 0, 0.08);
   --sd-panel-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(16, 14, 24, 0.22) 100%);
   --sd-panel-border: rgba(255, 255, 255, 0.30);
-  --sd-panel-shadow: 0 22px 60px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.46), inset 0 -1px 0 rgba(255, 255, 255, 0.12), inset 1px 0 0 rgba(255, 255, 255, 0.16);
-  --sd-panel-blur: blur(20px) saturate(185%) brightness(1.06);
+  --sd-panel-shadow: 0 18px 44px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  --sd-panel-blur: blur(12px) saturate(145%);
   --sd-head-border: rgba(255, 255, 255, 0.18);
   --sd-card-bg: rgba(255, 255, 255, 0.075);
   --sd-card-border: rgba(255, 255, 255, 0.18);
@@ -176,7 +187,7 @@ const STYLE_CSS = `
   --sd-text: #ffffff;
   --sd-text-muted: rgba(255, 255, 255, 0.80);
   --sd-text-dim: rgba(255, 255, 255, 0.68);
-  --sd-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --sd-text-shadow: none;
   --sd-accent: #f6d4e4;
   --sd-accent-ink: #18121d;
   --sd-accent-rgb: 246, 212, 228;
@@ -285,7 +296,7 @@ const STYLE_CSS = `
   --sd-panel-bg: linear-gradient(165deg, rgba(66, 26, 46, 0.62) 0%, rgba(28, 12, 22, 0.72) 100%);
   --sd-panel-border: rgba(var(--sd-accent-rgb), 0.30);
   --sd-panel-shadow: 0 22px 58px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 220, 236, 0.26);
-  --sd-panel-blur: blur(18px) saturate(165%);
+  --sd-panel-blur: blur(12px) saturate(145%);
   --sd-head-border: rgba(var(--sd-accent-rgb), 0.18);
   --sd-card-bg: rgba(255, 190, 220, 0.065);
   --sd-card-border: rgba(var(--sd-accent-rgb), 0.16);
@@ -294,7 +305,7 @@ const STYLE_CSS = `
   --sd-text: #fff3f8;
   --sd-text-muted: rgba(255, 228, 240, 0.74);
   --sd-text-dim: rgba(255, 214, 232, 0.64);
-  --sd-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --sd-text-shadow: none;
   --sd-accent: #f9a8d4;
   --sd-accent-ink: #240d1a;
   --sd-accent-rgb: 249, 168, 212;
@@ -314,7 +325,7 @@ const STYLE_CSS = `
   --sd-panel-bg: linear-gradient(160deg, rgba(16, 40, 62, 0.56) 0%, rgba(7, 16, 26, 0.68) 100%);
   --sd-panel-border: rgba(var(--sd-accent-rgb), 0.32);
   --sd-panel-shadow: 0 22px 58px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(190, 240, 255, 0.30);
-  --sd-panel-blur: blur(18px) saturate(165%);
+  --sd-panel-blur: blur(12px) saturate(145%);
   --sd-head-border: rgba(var(--sd-accent-rgb), 0.18);
   --sd-card-bg: rgba(125, 211, 252, 0.065);
   --sd-card-border: rgba(var(--sd-accent-rgb), 0.17);
@@ -323,7 +334,7 @@ const STYLE_CSS = `
   --sd-text: #f0faff;
   --sd-text-muted: rgba(214, 240, 255, 0.76);
   --sd-text-dim: rgba(196, 232, 252, 0.66);
-  --sd-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --sd-text-shadow: none;
   --sd-accent: #7dd3fc;
   --sd-accent-ink: #071926;
   --sd-accent-rgb: 125, 211, 252;
@@ -340,7 +351,7 @@ const STYLE_CSS = `
 /* Clarity Modifiers */
 #sd_overlay[data-clarity="clear"] {
   --sd-backdrop: rgba(0, 0, 0, 0.03);
-  --sd-panel-blur: blur(10px) saturate(165%) brightness(1.04);
+  --sd-panel-blur: blur(8px) saturate(135%);
 }
 #sd_overlay[data-theme="glass"][data-clarity="clear"] {
   --sd-panel-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.02) 55%, rgba(12, 10, 20, 0.12) 100%);
@@ -362,7 +373,7 @@ const STYLE_CSS = `
 }
 #sd_overlay[data-theme="plum"][data-clarity="clear"] {
   --sd-panel-bg: linear-gradient(180deg, rgba(30, 22, 42, 0.72) 0%, rgba(18, 15, 26, 0.78) 100%);
-  --sd-panel-blur: blur(14px) saturate(140%);
+  --sd-panel-blur: blur(12px) saturate(135%);
 }
 #sd_overlay[data-clarity="solid"]:not([data-theme="glass"]) {
   --sd-panel-blur: blur(6px);
@@ -471,13 +482,12 @@ const STYLE_CSS = `
   border: 1px solid var(--sd-panel-border) !important;
   box-shadow: var(--sd-panel-shadow) !important;
   text-shadow: var(--sd-text-shadow) !important;
+  z-index: 41051 !important;
   overflow: hidden !important;
-  transform: translateY(-8px) scale(0.975) !important;
-  transform-origin: top right !important;
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transform: none !important;
 }
-#sd_overlay.open .sd-dropdown { transform: translateY(0) scale(1) !important; pointer-events: auto !important; }
-#sd_overlay button, #sd_overlay select, #sd_overlay input { touch-action: manipulation !important; }
+#sd_overlay.open .sd-dropdown { pointer-events: auto !important; }
+#sd_overlay button:active, #sd_overlay [role="button"]:active { opacity: 0.72 !important; }
 
 /* Header Strip */
 #sd_overlay .sd-head {
@@ -1412,7 +1422,7 @@ function formatAgo(ts) {
 }
 
 export function setup(ctx) {
-  document.getElementById('sd_styles')?.remove();
+  document.querySelectorAll('#sd_styles').forEach((el) => el.remove());
   const styleEl = document.createElement('style');
   styleEl.id = 'sd_styles';
   styleEl.textContent = STYLE_CSS;
@@ -1777,6 +1787,7 @@ export function setup(ctx) {
   }
 
   function mountIntoTopBar(force) {
+    if (isOpen && !force) return;
     lastMountCheckAt = Date.now();
     checkChatRouteSwitch();
 
@@ -1913,12 +1924,12 @@ export function setup(ctx) {
   }
 
   function scheduleMount(force) {
+    if (isOpen && !force) return;
     if (!force && topBtn.isConnected && Date.now() - lastMountCheckAt < 180) return;
     if (mountRaf !== null) return;
     mountRaf = requestAnimationFrame(() => {
       mountRaf = null;
       mountIntoTopBar(Boolean(force));
-      if (isOpen) placeDropdown();
     });
   }
 
@@ -1947,7 +1958,7 @@ export function setup(ctx) {
   });
 
   // ---------- Zig-Zag Circuit Dropdown Shell ----------
-  document.getElementById('sd_overlay')?.remove();
+  document.querySelectorAll('#sd_overlay').forEach((el) => el.remove());
   const overlay = document.createElement('div');
   overlay.id = 'sd_overlay';
   overlay.innerHTML = `
@@ -2881,9 +2892,17 @@ export function setup(ctx) {
       .catch((err) => handleRpcError('sd_edit_cast', err));
   }
 
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) { closeSheet(); return; }
-    const target = e.target;
+  function handleOverlayTap(rawTarget, ev) {
+    try {
+      if (rawTarget === overlay) { closeSheet(); return; }
+      const target =
+        rawTarget && rawTarget.nodeType === 1
+          ? rawTarget
+          : rawTarget && rawTarget.parentElement
+            ? rawTarget.parentElement
+            : null;
+      if (!target) return;
+      const e = ev || { stopPropagation() {}, preventDefault() {} };
 
     const themeBtn = target?.closest?.('[data-set-theme]');
     if (themeBtn) { void pushTheme({ theme: themeBtn.dataset.setTheme }); return; }
@@ -3021,7 +3040,7 @@ export function setup(ctx) {
     }
 
     const actBtn = target?.closest?.('[data-act]');
-    if (!actBtn) return;
+    if (!actBtn || actBtn.disabled) return;
     const act = actBtn.dataset.act;
 
     if (act === 'toggleThemeStrip') {
@@ -3123,6 +3142,98 @@ export function setup(ctx) {
       saveUiPrefs();
       syncPreviewAndFooter();
     }
+    } catch (err) {
+      syncWarning = `Tap error: ${err && err.message ? err.message : String(err)}`;
+      syncWarnUI();
+    }
+  }
+
+  let tapInfo = null;
+  let lastClickAt = 0;
+  let lastTouchHandledAt = 0;
+  let lastTouchHandledEl = null;
+  let tapFallbackTimer = null;
+
+  overlay.addEventListener(
+    'touchstart',
+    (e) => {
+      if (!isOpen || !e.touches || e.touches.length !== 1) {
+        tapInfo = null;
+        return;
+      }
+      const t = e.touches[0];
+      tapInfo = { x: t.clientX, y: t.clientY, target: e.target, moved: false, at: Date.now() };
+    },
+    { passive: true },
+  );
+
+  overlay.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!tapInfo || !e.touches || !e.touches.length) return;
+      const t = e.touches[0];
+      if (Math.abs(t.clientX - tapInfo.x) > 10 || Math.abs(t.clientY - tapInfo.y) > 10) {
+        tapInfo.moved = true;
+      }
+    },
+    { passive: true },
+  );
+
+  overlay.addEventListener(
+    'touchend',
+    () => {
+      const info = tapInfo;
+      tapInfo = null;
+      if (!isOpen || !info || info.moved || Date.now() - info.at > 650) return;
+      const el =
+        info.target && info.target.nodeType === 1
+          ? info.target
+          : info.target && info.target.parentElement
+            ? info.target.parentElement
+            : null;
+      if (!el || typeof el.closest !== 'function') return;
+      if (el.closest('input, select, textarea, option')) return;
+      const interactive = el.closest(
+        '[data-act], [data-sec], [data-pace], [data-interval], [data-force-kind], [data-save-edit], [data-edit-cast], [data-restore-one], [data-del-cast], [data-cycle-cast], [data-del-custom], [data-dial], [data-mode], [data-level], [data-rm-ban], [data-add-suggest], [data-set-theme], [data-clarity], [data-set-accent]',
+      );
+      if (!interactive && el !== overlay) return;
+      if (interactive && interactive.disabled) return;
+      const fireEl = interactive || overlay;
+      if (tapFallbackTimer) clearTimeout(tapFallbackTimer);
+      tapFallbackTimer = setTimeout(() => {
+        tapFallbackTimer = null;
+        if (!isOpen || lastClickAt >= info.at - 10) return;
+        lastTouchHandledAt = Date.now();
+        lastTouchHandledEl = fireEl;
+        handleOverlayTap(fireEl, null);
+      }, 90);
+    },
+    { passive: true },
+  );
+
+  overlay.addEventListener('click', (e) => {
+    lastClickAt = Date.now();
+    if (tapFallbackTimer) {
+      clearTimeout(tapFallbackTimer);
+      tapFallbackTimer = null;
+    }
+    const tgt =
+      e.target && e.target.nodeType === 1
+        ? e.target
+        : e.target && e.target.parentElement
+          ? e.target.parentElement
+          : null;
+    if (
+      lastTouchHandledEl &&
+      Date.now() - lastTouchHandledAt < 450 &&
+      tgt &&
+      (tgt === lastTouchHandledEl || lastTouchHandledEl.contains(tgt))
+    ) {
+      e.stopPropagation();
+      return;
+    }
+    handleOverlayTap(e.target, e);
+    e.stopPropagation();
   });
 
   overlay.addEventListener('keydown', (e) => {
@@ -3159,13 +3270,12 @@ export function setup(ctx) {
     syncPreviewAndFooter();
     clearBtnEl.disabled = armedCount() === 0 && !state.pulseStatus.forcePulse;
     if (whisperTimer) clearTimeout(whisperTimer);
-    if (accentTimer) clearTimeout(accentTimer);
     whisperTimer = setTimeout(() => { void pushDials({ whisper: state.whisper }); }, 280);
   });
 
   const onKeyDown = (e) => { if (e.key === 'Escape' && isOpen) closeSheet(); };
   const onViewportChange = () => { scheduleMount(); if (isOpen) placeDropdown(); };
-  const onAnyTap = () => { setTimeout(scheduleMount, 80); setTimeout(scheduleMount, 280); };
+  const onAnyTap = () => { if (isOpen) return; setTimeout(scheduleMount, 80); setTimeout(scheduleMount, 280); };
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onViewportChange);
@@ -3190,6 +3300,8 @@ export function setup(ctx) {
     if (mountTimer2) clearTimeout(mountTimer2);
     if (healthInterval) clearInterval(healthInterval);
     if (whisperTimer) clearTimeout(whisperTimer);
+    if (accentTimer) clearTimeout(accentTimer);
+    if (tapFallbackTimer) clearTimeout(tapFallbackTimer);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onViewportChange);
     window.removeEventListener('popstate', onViewportChange);
