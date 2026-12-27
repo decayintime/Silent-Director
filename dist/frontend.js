@@ -1,5 +1,5 @@
 /**
- * Silent Director v1.2.5 — Lumiverse Spindle Frontend (dist/frontend.js)
+ * Silent Director v1.2.6 — Lumiverse Spindle Frontend (dist/frontend.js)
  *
  * Updates in v1.2.5:
  * - Pairs with backend v1.2.5 (XML dialogue-tag speaker extraction, movement/action-beat dialogue detection,
@@ -21,7 +21,7 @@
  *   - Hides duplicate compact chips underneath while `List` is open so mobile screens stay clean.
  */
 
-const EXPECTED_BACKEND = '1.2.5';
+const EXPECTED_BACKEND = '1.2.6';
 
 const TOPBAR_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
@@ -88,6 +88,7 @@ const QUICK_BAN_SUGGESTIONS = [
 ];
 
 const DEFAULT_LIVING_WORLD = {
+  worldEnabled: true,
   autoPulse: true,
   intervalMode: 'auto',
   interval: 4,
@@ -104,6 +105,8 @@ const DEFAULT_SCAN_STATUS = {
   msgCount: 0,
   foundCount: 0,
   charsCount: 0,
+  mainChar: '',
+  excludedCount: 0,
   canRescan: false,
 };
 
@@ -1113,6 +1116,8 @@ export function setup(ctx) {
   let mountTimer = null;
   let mountTimer2 = null;
   let healthInterval = null;
+  let missingComposerTicks = 0;
+  let silentGetFailCount = 0;
 
   function recomputeLocalPulseStatus() {
     const lw = state.livingWorld;
@@ -1195,6 +1200,7 @@ export function setup(ctx) {
         : state.antiSlop,
       livingWorld: hasLivingWorld
         ? {
+            worldEnabled: typeof incoming.livingWorld.worldEnabled === 'boolean' ? incoming.livingWorld.worldEnabled : true,
             autoPulse: typeof incoming.livingWorld.autoPulse === 'boolean' ? incoming.livingWorld.autoPulse : true,
             intervalMode: incoming.livingWorld.intervalMode === 'fixed' ? 'fixed' : 'auto',
             interval: Number(incoming.livingWorld.interval) || 4,
@@ -1270,10 +1276,14 @@ export function setup(ctx) {
     });
   }
 
-  function handleRpcError(type, err) {
+  function handleRpcError(type, err, isSilentGet) {
     const isTimeout = /Timeout/i.test(String(err && err.message));
+    if (isSilentGet && isTimeout) {
+      silentGetFailCount += 1;
+      if (silentGetFailCount < 3) return;
+    }
     syncWarning = isTimeout
-      ? `Backend didn't reply to "${type}". Upload dist/backend.js v${EXPECTED_BACKEND} and reload/restart Silent Director in Lumiverse.`
+      ? `Backend didn't reply to "${type}". Toggle Silent Director off/on or restart Lumiverse to load v${EXPECTED_BACKEND}.`
       : `Sync error (${type}): ${err && err.message ? err.message : String(err)}`;
     syncWarnUI();
   }
@@ -1366,7 +1376,12 @@ export function setup(ctx) {
   function mountIntoTopBar() {
     checkChatRouteSwitch();
     const composer = findActiveChatComposer();
-    if (!composer) { hideTopBtn(); return; }
+    if (!composer) {
+      missingComposerTicks += 1;
+      if (missingComposerTicks >= 2) hideTopBtn();
+      return;
+    }
+    missingComposerTicks = 0;
 
     const candidates = [];
     const nodes = document.querySelectorAll('button, [role="button"], a');
@@ -1524,6 +1539,13 @@ export function setup(ctx) {
               <span class="sd-plus">${PLUS_SVG}</span>
             </button>
             <div class="sd-sec-body">
+              <div class="sd-row">
+                <div>
+                  <div class="sd-mini-title">World Pulse</div>
+                  <div class="sd-sub">Turn off completely when you want zero world/NPC beats.</div>
+                </div>
+                <button type="button" class="sd-ghost-btn on" id="sd_world_toggle_btn" data-act="toggleWorldEnabled">ON</button>
+              </div>
               <div class="sd-explainer">
                 Reads the chat automatically and rolls dice for 1 subtle background beat—no manual nudging needed (still 1 API call).
               </div>
@@ -1880,8 +1902,9 @@ export function setup(ctx) {
     } else if (ss.lastScanAt) {
       const autoCount = cast.filter((m) => m.source === 'auto').length;
       const pinCount = cast.filter((m) => m.source !== 'auto').length;
+      const skipNote = ss.mainChar ? ` · skipped {{char}}: ${ss.mainChar}` : '';
       npcScanMetaEl.textContent =
-        `Last scan ${formatAgo(ss.lastScanAt)} (${ss.msgCount} msgs${ss.charsCount ? `, ${ss.charsCount >= 1000 ? (ss.charsCount / 1000).toFixed(1) + 'k' : ss.charsCount}ch` : ''}) · ${autoCount} auto, ${pinCount} pinned${quietHint}`;
+        `Last scan ${formatAgo(ss.lastScanAt)} (${ss.msgCount} msgs${ss.charsCount ? `, ${ss.charsCount >= 1000 ? (ss.charsCount / 1000).toFixed(1) + 'k' : ss.charsCount}ch` : ''}) · ${autoCount} auto, ${pinCount} pinned${skipNote}${quietHint}`;
     } else {
       const autoCount = cast.filter((m) => m.source === 'auto').length;
       const pinCount = cast.filter((m) => m.source !== 'auto').length;
@@ -1902,25 +1925,23 @@ export function setup(ctx) {
 
           if (editingCastId === m.id) {
             return `
-              <div class="sd-npc-card editing" data-npc-card="${esc(m.id)}">
+              <div class="sd-npc-card editing" data-npc-card="${esc(m.id)}" style="gap:6px;">
                 <div class="sd-row">
                   <span class="sd-label" style="color:#f4cdd9 !important;">${isAuto ? 'Fix & Pin NPC' : 'Edit NPC'}</span>
                   ${badge}
                 </div>
-                <div class="sd-row" style="gap:5px;">
-                  <input type="text" class="sd-input" id="sd_edit_name" maxlength="28" value="${esc(m.name)}" placeholder="Name" style="flex:1;" />
-                  <select class="sd-input" id="sd_edit_status" style="width:98px;flex:none;padding:6px;">
+                <input type="text" class="sd-input" id="sd_edit_name" maxlength="28" value="${esc(m.name)}" placeholder="Name" />
+                <div class="sd-row" style="gap:6px;">
+                  <select class="sd-input" id="sd_edit_status" style="flex:1;padding:6px 8px;">
                     <option value="active"${m.status === 'active' ? ' selected' : ''}>In Play</option>
                     <option value="offscreen"${m.status === 'offscreen' ? ' selected' : ''}>Off-Screen</option>
                     <option value="muted"${m.status === 'muted' ? ' selected' : ''}>Muted</option>
                   </select>
-                </div>
-                <input type="text" class="sd-input" id="sd_edit_tie" maxlength="120" value="${esc(m.tie || '')}" placeholder="Role / tie to {{char}} (e.g. coworker, ribs them)" />
-                ${isAuto && m.evidence ? `<div class="sd-npc-snippet">Found in: "${esc(m.evidence)}"</div>` : ''}
-                <div class="sd-row" style="gap:5px;">
-                  <button type="button" class="sd-action-btn on" style="flex:1;" data-save-edit="${esc(m.id)}">${isAuto ? 'Save & Pin' : 'Save'}</button>
+                  <button type="button" class="sd-action-btn on" data-save-edit="${esc(m.id)}">${isAuto ? 'Save & Pin' : 'Save'}</button>
                   <button type="button" class="sd-ghost-btn off" data-act="cancelEditCast">Cancel</button>
                 </div>
+                <input type="text" class="sd-input" id="sd_edit_tie" maxlength="120" value="${esc(m.tie || '')}" placeholder="Role / tie (auto-reads if blank)" />
+                ${isAuto && m.evidence ? `<div class="sd-npc-snippet">Found in: "${esc(m.evidence)}"</div>` : ''}
               </div>
             `;
           }
@@ -1982,9 +2003,15 @@ export function setup(ctx) {
 
     const activeNpcCount = lw.cast.filter((m) => m.status !== 'muted').length;
 
+    const worldBtn = overlay.querySelector('#sd_world_toggle_btn');
+    if (worldBtn) {
+      worldBtn.textContent = lw.worldEnabled ? 'ON' : 'OFF';
+      worldBtn.classList.toggle('on', lw.worldEnabled);
+      worldBtn.classList.toggle('off', !lw.worldEnabled);
+    }
     if (ps.forcePulse) {
       pulsePillEl.textContent = '1X';
-    } else if (!lw.autoPulse) {
+    } else if (!lw.worldEnabled || !lw.autoPulse) {
       pulsePillEl.textContent = 'OFF';
     } else if (ps.heldByQuiet) {
       pulsePillEl.textContent = 'HOLD';
@@ -2166,8 +2193,8 @@ export function setup(ctx) {
     if (n > 0) parts.push(`${n} ARMED${state.sticky ? ' LOCK' : ''}`);
     if (ps.forcePulse) {
       parts.push(`OVERRIDE: ${(ps.forcedKind ? PULSE_NAME[ps.forcedKind] : 'DICE ROLL').toUpperCase()}`);
-    } else if (!lw.autoPulse) {
-      parts.push('DICE OFF');
+    } else if (!lw.worldEnabled || !lw.autoPulse) {
+      parts.push('WORLD OFF');
     } else if (ps.heldByQuiet) {
       parts.push('BEDROOM · HOLD');
     } else if (lw.intervalMode === 'auto') {
@@ -2262,7 +2289,7 @@ export function setup(ctx) {
     placeDropdown();
     overlay.classList.add('open');
     syncAll();
-    void rpc('sd_get').then(applyStateResponse).catch((err) => handleRpcError('sd_get', err));
+    void rpc('sd_get').then((r) => { silentGetFailCount = 0; applyStateResponse(r); }).catch((err) => handleRpcError('sd_get', err, true));
   }
 
   function closeSheet() {
@@ -2466,6 +2493,8 @@ export function setup(ctx) {
       } else {
         closeSheet();
       }
+    } else if (act === 'toggleWorldEnabled') {
+      void pushLivingWorld({ worldEnabled: !state.livingWorld.worldEnabled });
     } else if (act === 'toggleAutoPulse') {
       void pushLivingWorld({ autoPulse: !state.livingWorld.autoPulse });
     } else if (act === 'toggleQuietGuard') {
@@ -2586,7 +2615,7 @@ export function setup(ctx) {
   mountTimer = setTimeout(mountIntoTopBar, 320);
   mountTimer2 = setTimeout(mountIntoTopBar, 1100);
   healthInterval = setInterval(mountIntoTopBar, 450);
-  void rpc('sd_get').then(applyStateResponse).catch((err) => handleRpcError('sd_get', err));
+  void rpc('sd_get').then((r) => { silentGetFailCount = 0; applyStateResponse(r); }).catch((err) => handleRpcError('sd_get', err, true));
 
   return () => {
     observer.disconnect();
