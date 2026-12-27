@@ -1,5 +1,9 @@
 /**
- * Silent Director v1.2.7 — Lumiverse Spindle Backend (dist/backend.js)
+ * Silent Director v1.2.8 — Lumiverse Spindle Backend (dist/backend.js)
+ *
+ * Hotfix v1.2.8:
+ * - Moves `if (st.sticky) await persistDirectorPrefs(st, userId);` from `sd_add_custom_dial` to
+ *   `sd_del_custom_dial` so deleting an active sticky custom template updates `director_prefs.json` immediately.
  *
  * Updates in v1.2.7:
  * - Full state persistence: adds `director_prefs.json` in `spindle.userStorage` so `sticky`
@@ -16,7 +20,7 @@
  * Operator-scoped safe: isolates state per `userId` and replies with `frontendSessionId`.
  */
 
-const BACKEND_VERSION = '1.2.7';
+const BACKEND_VERSION = '1.2.8';
 
 const DIALS = [
   // Living-World Dials (4)
@@ -1743,7 +1747,6 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
         };
         st.customDials = [...st.customDials, newDial].slice(0, 24);
         await persistCustomDials(st.customDials, userId);
-        if (st.sticky) await persistDirectorPrefs(st, userId);
         ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
@@ -1753,6 +1756,7 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
         st.customDials = st.customDials.filter((d) => d.id !== id);
         st.activeDials = st.activeDials.filter((x) => x !== id);
         await persistCustomDials(st.customDials, userId);
+        if (st.sticky) await persistDirectorPrefs(st, userId);
         ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
