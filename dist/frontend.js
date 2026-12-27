@@ -1,17 +1,16 @@
 /**
- * Silent Director v1.2.1 — Lumiverse Spindle Frontend (dist/frontend.js)
+ * Silent Director v1.2.2 — Lumiverse Spindle Frontend (dist/frontend.js)
  *
- * Fixes in v1.2.1:
- * - True zig-zag alternating circuit rail (01 LEFT -> curve -> 02 RIGHT -> curve -> 03 LEFT -> footer)
- * - Synced optimistic updates across counter, beat text, beat buttons, Queue Next, and footer bar
- * - Clear plain-English labels (no cryptic jargon) + high-contrast pink ON switches
- * - Inline backend sync warning banner if old backend v1.1.0 is still loaded or RPC times out
- * - Strict Chat-Only persistence: hides immediately when switching tabs or opening overlays/drawers
- *   (watches class/style/hidden/aria-hidden/data-state + checks composer occlusion via elementFromPoint)
- * - Clear footer bar: left side jumps to active section, right button clearly reads CLEAR or HIDE
+ * Updates in v1.2.2:
+ * - Smart World Dice box replaces forced manual queueing: shows live scene mode + % odds
+ *   and lets you pick `Auto` (dice pacing) or `2/3/4/5/6` replies. Tapping a card is optional override only.
+ * - True Bedroom / Quiet Mode wording + HOLD state when protecting private/intimate scenes.
+ * - Per-chat Recurring NPCs (`This chat only` badge + `Auto: On/Off` chat reader + `AUTO` chips
+ *   that dismiss cleanly with `×` and restore via `Undo hidden`).
+ * - Preserves zig-zag rail, strict chat-only top-bar gating, Director Dials, and Anti-Slop Shield.
  */
 
-const EXPECTED_BACKEND = '1.2.1';
+const EXPECTED_BACKEND = '1.2.2';
 
 const TOPBAR_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
@@ -44,6 +43,14 @@ const PULSE_NAME = {
   npc_char: 'NPC Talk',
 };
 
+const SCENE_LABELS = {
+  quiet: 'Bedroom · Hold',
+  public: 'Public',
+  transit: 'Transit',
+  idle: 'Hangout',
+  neutral: 'Neutral',
+};
+
 const WORLD_DIALS = [
   { id: 'npc_to_char', icon: '👥', label: 'NPC -> Char', desc: 'Speaks right to {{char}}' },
   { id: 'overheard_crowd', icon: '🗣️', label: 'Overheard Crowd', desc: 'Real snippets & tags' },
@@ -71,22 +78,29 @@ const QUICK_BAN_SUGGESTIONS = [
 
 const DEFAULT_LIVING_WORLD = {
   autoPulse: true,
+  intervalMode: 'auto',
   interval: 4,
   quietGuard: true,
   includeCast: true,
-  pulseQueue: ['voices', 'contact', 'pivot', 'npc_char'],
+  autoDetectNpcs: true,
   cast: [],
+  dismissedCount: 0,
 };
 
 const DEFAULT_PULSE_STATUS = {
   turnCount: 0,
+  intervalMode: 'auto',
   interval: 4,
   turnsLeft: 4,
-  nextKind: 'voices',
+  nextChancePct: 0,
   forcePulse: false,
   forcedKind: null,
   lastPulseKind: null,
+  lastRollReason: '',
   lastSceneMode: 'neutral',
+  heldByQuiet: false,
+  dicePct: { voices: 25, contact: 25, pivot: 25, npc_char: 25 },
+  diceHeld: false,
 };
 
 const STYLE_CSS = `
@@ -114,9 +128,7 @@ const STYLE_CSS = `
   z-index: 3600 !important;
   margin: 0 !important;
 }
-#sd_topbar_btn:active {
-  transform: scale(0.92) !important;
-}
+#sd_topbar_btn:active { transform: scale(0.92) !important; }
 #sd_topbar_btn.open {
   background: rgba(239, 183, 202, 0.2) !important;
   color: #f8dce5 !important;
@@ -178,7 +190,7 @@ const STYLE_CSS = `
   top: 56px;
   right: 10px;
   width: min(362px, calc(100vw - 20px)) !important;
-  max-height: min(76dvh, calc(100dvh - 72px));
+  max-height: min(78dvh, calc(100dvh - 70px));
   display: flex !important;
   flex-direction: column !important;
   border-radius: 22px !important;
@@ -243,7 +255,7 @@ const STYLE_CSS = `
   flex: none !important;
 }
 
-/* Sync Diagnostic Warning Banner (only visible on error / stale backend) */
+/* Warning Banner */
 #sd_overlay .sd-warn {
   display: none !important;
   margin: 8px 12px 0 !important;
@@ -256,11 +268,9 @@ const STYLE_CSS = `
   line-height: 1.35 !important;
   flex: none !important;
 }
-#sd_overlay .sd-warn.show {
-  display: block !important;
-}
+#sd_overlay .sd-warn.show { display: block !important; }
 
-/* Scroll Area + Zig-Zag Circuit Rail */
+/* Scroll + Zig-Zag Circuit Rail */
 #sd_overlay .sd-scroll {
   overflow-y: auto !important;
   -webkit-overflow-scrolling: touch !important;
@@ -273,21 +283,15 @@ const STYLE_CSS = `
   flex-direction: column !important;
 }
 
-/* Alternating Section Tracks */
 #sd_overlay .sd-sec {
   position: relative !important;
   display: flex !important;
   flex-direction: column !important;
   gap: 7px !important;
 }
-#sd_overlay .sd-sec.side-left {
-  padding-left: 18px !important;
-}
-#sd_overlay .sd-sec.side-right {
-  padding-right: 18px !important;
-}
+#sd_overlay .sd-sec.side-left { padding-left: 18px !important; }
+#sd_overlay .sd-sec.side-right { padding-right: 18px !important; }
 
-/* Vertical rail segment hugging the active side */
 #sd_overlay .sd-sec.side-left::before {
   content: "" !important;
   position: absolute !important;
@@ -298,9 +302,7 @@ const STYLE_CSS = `
   background: rgba(239, 183, 202, 0.42) !important;
   pointer-events: none !important;
 }
-#sd_overlay .sd-sec.first.side-left::before {
-  top: 15px !important;
-}
+#sd_overlay .sd-sec.first.side-left::before { top: 15px !important; }
 #sd_overlay .sd-sec.side-right::before {
   content: "" !important;
   position: absolute !important;
@@ -312,7 +314,6 @@ const STYLE_CSS = `
   pointer-events: none !important;
 }
 
-/* Hollow / Glowing Circuit Nodes */
 #sd_overlay .sd-node {
   position: absolute !important;
   top: 14px !important;
@@ -325,12 +326,8 @@ const STYLE_CSS = `
   z-index: 2 !important;
   transition: background 0.16s ease, box-shadow 0.16s ease !important;
 }
-#sd_overlay .sd-sec.side-left .sd-node {
-  left: 0.5px !important;
-}
-#sd_overlay .sd-sec.side-right .sd-node {
-  right: 0.5px !important;
-}
+#sd_overlay .sd-sec.side-left .sd-node { left: 0.5px !important; }
+#sd_overlay .sd-sec.side-right .sd-node { right: 0.5px !important; }
 #sd_overlay .sd-sec.open .sd-node,
 #sd_overlay .sd-sec.active .sd-node {
   background: #efb7ca !important;
@@ -338,7 +335,6 @@ const STYLE_CSS = `
   box-shadow: 0 0 8px rgba(239, 183, 202, 0.65) !important;
 }
 
-/* Smooth Curved Zig-Zag Elbow Connectors */
 #sd_overlay .sd-elbow {
   position: relative !important;
   height: 24px !important;
@@ -353,29 +349,25 @@ const STYLE_CSS = `
   height: 12.5px !important;
 }
 #sd_overlay .sd-elbow.l2r::before {
-  left: 0 !important;
-  top: 0 !important;
+  left: 0 !important; top: 0 !important;
   border-left: 1px solid rgba(239, 183, 202, 0.42) !important;
   border-bottom: 1px solid rgba(239, 183, 202, 0.42) !important;
   border-bottom-left-radius: 12px !important;
 }
 #sd_overlay .sd-elbow.l2r::after {
-  right: 0 !important;
-  bottom: 0 !important;
+  right: 0 !important; bottom: 0 !important;
   border-right: 1px solid rgba(239, 183, 202, 0.42) !important;
   border-top: 1px solid rgba(239, 183, 202, 0.42) !important;
   border-top-right-radius: 12px !important;
 }
 #sd_overlay .sd-elbow.r2l::before {
-  right: 0 !important;
-  top: 0 !important;
+  right: 0 !important; top: 0 !important;
   border-right: 1px solid rgba(239, 183, 202, 0.42) !important;
   border-bottom: 1px solid rgba(239, 183, 202, 0.42) !important;
   border-bottom-right-radius: 12px !important;
 }
 #sd_overlay .sd-elbow.r2l::after {
-  left: 0 !important;
-  bottom: 0 !important;
+  left: 0 !important; bottom: 0 !important;
   border-left: 1px solid rgba(239, 183, 202, 0.42) !important;
   border-top: 1px solid rgba(239, 183, 202, 0.42) !important;
   border-top-left-radius: 12px !important;
@@ -391,7 +383,6 @@ const STYLE_CSS = `
   pointer-events: none !important;
 }
 
-/* Section Headers (Left & Right Mirrored) */
 #sd_overlay .sd-sec-head {
   display: flex !important;
   align-items: center !important;
@@ -405,9 +396,7 @@ const STYLE_CSS = `
   text-align: left !important;
   cursor: pointer !important;
 }
-#sd_overlay .sd-sec.side-right .sd-sec-head {
-  text-align: right !important;
-}
+#sd_overlay .sd-sec.side-right .sd-sec-head { text-align: right !important; }
 #sd_overlay .sd-num {
   width: 30px !important;
   height: 28px !important;
@@ -483,9 +472,7 @@ const STYLE_CSS = `
   background: rgba(28, 25, 36, 0.94) !important;
   border: 1px solid rgba(255, 255, 255, 0.08) !important;
 }
-#sd_overlay .sd-sec.open .sd-sec-body {
-  display: flex !important;
-}
+#sd_overlay .sd-sec.open .sd-sec-body { display: flex !important; }
 
 /* Micro UI */
 #sd_overlay .sd-row {
@@ -505,7 +492,7 @@ const STYLE_CSS = `
   font-weight: 800 !important;
   letter-spacing: 0.07em !important;
   text-transform: uppercase !important;
-  color: rgba(244, 239, 243, 0.54) !important;
+  color: rgba(244, 239, 243, 0.56) !important;
 }
 #sd_overlay .sd-sub {
   font-size: 10.5px !important;
@@ -520,14 +507,25 @@ const STYLE_CSS = `
 #sd_overlay .sd-explainer {
   font-size: 10px !important;
   line-height: 1.35 !important;
-  color: rgba(244, 212, 223, 0.8) !important;
+  color: rgba(244, 212, 223, 0.82) !important;
   padding: 5px 8px !important;
   border-radius: 8px !important;
   background: rgba(239, 183, 202, 0.08) !important;
   border: 1px solid rgba(239, 183, 202, 0.16) !important;
 }
+#sd_overlay .sd-chat-scope {
+  font-size: 8.5px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.04em !important;
+  text-transform: uppercase !important;
+  padding: 1.5px 6px !important;
+  border-radius: 999px !important;
+  background: rgba(186, 174, 255, 0.14) !important;
+  border: 1px solid rgba(186, 174, 255, 0.3) !important;
+  color: #dcd5ff !important;
+}
 
-/* High-Contrast Pastel-Pink Switch */
+/* Pastel-Pink Switch */
 #sd_overlay .sd-switch {
   width: 40px !important;
   height: 22px !important;
@@ -562,20 +560,21 @@ const STYLE_CSS = `
 /* Segmented Controls */
 #sd_overlay .sd-seg {
   display: flex !important;
-  gap: 4px !important;
+  gap: 3px !important;
   flex: 1 1 auto !important;
 }
 #sd_overlay .sd-seg-btn {
   flex: 1 1 0 !important;
-  padding: 5px 5px !important;
+  padding: 5px 3px !important;
   border-radius: 8px !important;
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
   background: rgba(255, 255, 255, 0.04) !important;
-  color: rgba(244, 239, 243, 0.7) !important;
-  font-size: 10.5px !important;
+  color: rgba(244, 239, 243, 0.72) !important;
+  font-size: 10px !important;
   font-weight: 700 !important;
   cursor: pointer !important;
   text-align: center !important;
+  white-space: nowrap !important;
 }
 #sd_overlay .sd-seg-btn.on {
   background: #efb7ca !important;
@@ -583,7 +582,7 @@ const STYLE_CSS = `
   color: #19121e !important;
 }
 
-/* Pulse Clock Box */
+/* Smart World Dice Box */
 #sd_overlay .sd-clock-box {
   padding: 8px 9px !important;
   border-radius: 10px !important;
@@ -591,7 +590,7 @@ const STYLE_CSS = `
   border: 1px solid rgba(239, 183, 202, 0.16) !important;
   display: flex !important;
   flex-direction: column !important;
-  gap: 7px !important;
+  gap: 6px !important;
 }
 #sd_overlay .sd-scene-tag {
   font-size: 9px !important;
@@ -601,16 +600,24 @@ const STYLE_CSS = `
   padding: 2px 6px !important;
   border-radius: 6px !important;
   background: rgba(255, 255, 255, 0.08) !important;
-  color: rgba(244, 239, 243, 0.78) !important;
+  color: rgba(244, 239, 243, 0.8) !important;
   flex: none !important;
 }
 #sd_overlay .sd-scene-tag.quiet {
-  background: rgba(186, 174, 255, 0.18) !important;
-  color: #dcd5ff !important;
+  background: rgba(186, 174, 255, 0.2) !important;
+  color: #e4dfff !important;
 }
 #sd_overlay .sd-scene-tag.public {
-  background: rgba(239, 183, 202, 0.18) !important;
-  color: #f4cdd9 !important;
+  background: rgba(239, 183, 202, 0.2) !important;
+  color: #f8dce5 !important;
+}
+#sd_overlay .sd-scene-tag.transit {
+  background: rgba(125, 211, 252, 0.18) !important;
+  color: #bae6fd !important;
+}
+#sd_overlay .sd-scene-tag.idle {
+  background: rgba(253, 224, 71, 0.14) !important;
+  color: #fef08a !important;
 }
 #sd_overlay .sd-beat-grid {
   display: grid !important;
@@ -622,42 +629,57 @@ const STYLE_CSS = `
   border-radius: 8px !important;
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
   background: rgba(255, 255, 255, 0.035) !important;
-  color: rgba(244, 239, 243, 0.74) !important;
+  color: rgba(244, 239, 243, 0.78) !important;
   cursor: pointer !important;
   text-align: left !important;
   display: flex !important;
   flex-direction: column !important;
-  gap: 1px !important;
+  gap: 2px !important;
+}
+#sd_overlay .sd-pulse-chip .sd-b-head {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 4px !important;
+  width: 100% !important;
 }
 #sd_overlay .sd-pulse-chip .sd-b-top {
   font-size: 10.5px !important;
   font-weight: 800 !important;
 }
+#sd_overlay .sd-pulse-chip .sd-b-pct {
+  font-size: 9px !important;
+  font-weight: 800 !important;
+  color: #efb7ca !important;
+}
 #sd_overlay .sd-pulse-chip .sd-b-sub {
   font-size: 9px !important;
   opacity: 0.68 !important;
 }
-#sd_overlay .sd-pulse-chip.next {
-  border-color: rgba(239, 183, 202, 0.56) !important;
-  color: #f8dce5 !important;
-  background: rgba(239, 183, 202, 0.12) !important;
+#sd_overlay .sd-pulse-chip.held {
+  opacity: 0.45 !important;
+}
+#sd_overlay .sd-pulse-chip.held .sd-b-pct {
+  color: #dcd5ff !important;
 }
 #sd_overlay .sd-pulse-chip.forced {
   border-color: #efb7ca !important;
   background: #efb7ca !important;
   color: #19121e !important;
 }
+#sd_overlay .sd-pulse-chip.forced .sd-b-pct,
 #sd_overlay .sd-pulse-chip.forced .sd-b-sub {
-  opacity: 0.8 !important;
+  color: #19121e !important;
+  opacity: 0.85 !important;
 }
 
 #sd_overlay .sd-action-btn {
-  padding: 6px 10px !important;
+  padding: 5px 9px !important;
   border-radius: 9px !important;
   border: 1px solid rgba(239, 183, 202, 0.45) !important;
   background: rgba(239, 183, 202, 0.14) !important;
   color: #f8dce5 !important;
-  font-size: 10.5px !important;
+  font-size: 10px !important;
   font-weight: 800 !important;
   cursor: pointer !important;
   flex: none !important;
@@ -668,31 +690,36 @@ const STYLE_CSS = `
   color: #19121e !important;
 }
 #sd_overlay .sd-ghost-btn {
-  padding: 4px 8px !important;
+  padding: 3.5px 7px !important;
   border-radius: 999px !important;
-  border: 1px solid rgba(239, 183, 202, 0.36) !important;
+  border: 1px solid rgba(239, 183, 202, 0.34) !important;
   background: rgba(239, 183, 202, 0.1) !important;
   color: #f4cdd9 !important;
-  font-size: 10px !important;
+  font-size: 9.5px !important;
   font-weight: 800 !important;
   cursor: pointer !important;
   flex: none !important;
+}
+#sd_overlay .sd-ghost-btn.off {
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  color: rgba(244, 239, 243, 0.56) !important;
 }
 
 /* Cast Chips */
 #sd_overlay .sd-cast-chip {
   display: inline-flex !important;
   align-items: center !important;
-  gap: 5px !important;
+  gap: 4px !important;
   max-width: 100% !important;
-  padding: 4px 6px 4px 8px !important;
+  padding: 4px 5px 4px 8px !important;
   border-radius: 999px !important;
   font-size: 10.5px !important;
   font-weight: 700 !important;
   cursor: pointer !important;
   border: 1px solid rgba(255, 255, 255, 0.14) !important;
   background: rgba(255, 255, 255, 0.04) !important;
-  color: rgba(244, 239, 243, 0.72) !important;
+  color: rgba(244, 239, 243, 0.78) !important;
 }
 #sd_overlay .sd-cast-chip.active {
   background: #efb7ca !important;
@@ -707,6 +734,20 @@ const STYLE_CSS = `
 #sd_overlay .sd-cast-chip.muted {
   opacity: 0.45 !important;
   text-decoration: line-through !important;
+}
+#sd_overlay .sd-auto-tag {
+  font-size: 7.5px !important;
+  font-weight: 900 !important;
+  letter-spacing: 0.04em !important;
+  text-transform: uppercase !important;
+  padding: 1px 4px !important;
+  border-radius: 4px !important;
+  background: rgba(186, 174, 255, 0.22) !important;
+  color: #e4dfff !important;
+}
+#sd_overlay .sd-cast-chip.active .sd-auto-tag {
+  background: rgba(25, 18, 30, 0.2) !important;
+  color: #19121e !important;
 }
 #sd_overlay .sd-cast-state {
   font-size: 8.5px !important;
@@ -738,9 +779,7 @@ const STYLE_CSS = `
   background: rgba(0, 0, 0, 0.26) !important;
   border: 1px dashed rgba(239, 183, 202, 0.34) !important;
 }
-#sd_overlay .sd-form.open {
-  display: flex !important;
-}
+#sd_overlay .sd-form.open { display: flex !important; }
 #sd_overlay .sd-input {
   width: 100% !important;
   padding: 7px 10px !important;
@@ -752,14 +791,8 @@ const STYLE_CSS = `
   font-size: 12px !important;
   outline: none !important;
 }
-#sd_overlay .sd-input:focus {
-  border-color: rgba(239, 183, 202, 0.72) !important;
-}
-#sd_overlay .sd-icon-inp {
-  width: 42px !important;
-  text-align: center !important;
-  flex: none !important;
-}
+#sd_overlay .sd-input:focus { border-color: rgba(239, 183, 202, 0.72) !important; }
+#sd_overlay .sd-icon-inp { width: 42px !important; text-align: center !important; flex: none !important; }
 
 /* Dials Grid */
 #sd_overlay .sd-grid {
@@ -797,12 +830,8 @@ const STYLE_CSS = `
   color: rgba(244, 239, 243, 0.54) !important;
   line-height: 1.2 !important;
 }
-#sd_overlay .sd-dial.on .sd-dial-desc {
-  color: #f8dce5 !important;
-}
-#sd_overlay .sd-dial.is-custom {
-  padding-right: 22px !important;
-}
+#sd_overlay .sd-dial.on .sd-dial-desc { color: #f8dce5 !important; }
+#sd_overlay .sd-dial.is-custom { padding-right: 22px !important; }
 #sd_overlay .sd-dial.is-custom .sd-dial-desc {
   display: -webkit-box !important;
   -webkit-line-clamp: 2 !important;
@@ -845,7 +874,7 @@ const STYLE_CSS = `
   color: rgba(244, 239, 243, 0.66) !important;
 }
 
-/* Preview Toggle */
+/* Preview */
 #sd_overlay .sd-preview-toggle {
   margin: 6px 0 4px 18px !important;
   border: 0 !important;
@@ -871,11 +900,8 @@ const STYLE_CSS = `
   word-break: break-word !important;
 }
 
-/* Bottom Pastel-Pink Footer Bar */
-#sd_overlay .sd-footer {
-  padding: 0 12px 12px !important;
-  flex: none !important;
-}
+/* Footer */
+#sd_overlay .sd-footer { padding: 0 12px 12px !important; flex: none !important; }
 #sd_overlay .sd-footer-bar {
   display: flex !important;
   align-items: center !important;
@@ -926,7 +952,21 @@ const esc = (s) =>
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] || c
   ));
 
-const SEC_KEY = 'sd_open_sections_v3';
+const SEC_KEY = 'sd_open_sections_v4';
+
+function getChatHintFromUrl() {
+  try {
+    const q = new URLSearchParams(window.location.search || '');
+    for (const k of ['chatId', 'chat_id', 'conversationId', 'sessionId', 'chat']) {
+      const v = q.get(k);
+      if (v && v.trim()) return v.trim().slice(0, 120);
+    }
+    const route = `${window.location.pathname || ''}${window.location.hash || ''}`;
+    const m = route.match(/\/(?:chats?|conversations?|messages|sessions?|threads?)\/([^/?#]+)/i);
+    if (m && m[1]) return decodeURIComponent(m[1]).trim().slice(0, 120);
+  } catch {}
+  return '';
+}
 
 export function setup(ctx) {
   document.getElementById('sd_styles')?.remove();
@@ -937,19 +977,18 @@ export function setup(ctx) {
 
   let seq = 0;
   const pending = new Map();
+  let lastSeenHint = getChatHintFromUrl();
 
   let state = {
+    chatKey: '',
+    chatLabel: '',
     activeDials: [],
     whisper: '',
     sticky: false,
     customDials: [],
-    antiSlop: {
-      enabled: false,
-      level: 'light',
-      customBans: [],
-    },
-    livingWorld: { ...DEFAULT_LIVING_WORLD, pulseQueue: [...DEFAULT_LIVING_WORLD.pulseQueue], cast: [] },
-    pulseStatus: { ...DEFAULT_PULSE_STATUS },
+    antiSlop: { enabled: false, level: 'light', customBans: [] },
+    livingWorld: { ...DEFAULT_LIVING_WORLD, cast: [] },
+    pulseStatus: { ...DEFAULT_PULSE_STATUS, dicePct: { ...DEFAULT_PULSE_STATUS.dicePct } },
   };
 
   let preview = '';
@@ -976,19 +1015,38 @@ export function setup(ctx) {
     const lw = state.livingWorld;
     const ps = state.pulseStatus;
     const interval = Math.max(2, Math.min(8, Number(lw.interval) || 4));
-    const turnCount = Math.min(Math.max(0, Number(ps.turnCount) || 0), interval - 1);
+    const heldByQuiet = lw.quietGuard && ps.lastSceneMode === 'quiet';
+    const turnCount = lw.intervalMode === 'fixed'
+      ? Math.min(Math.max(0, Number(ps.turnCount) || 0), interval - 1)
+      : Math.max(0, Number(ps.turnCount) || 0);
     const turnsLeft = Math.max(1, interval - turnCount);
-    const q = Array.isArray(lw.pulseQueue) && lw.pulseQueue.length
-      ? lw.pulseQueue
-      : DEFAULT_LIVING_WORLD.pulseQueue;
-    const nextKind = ps.forcePulse && ps.forcedKind ? ps.forcedKind : q.includes(ps.nextKind) ? ps.nextKind : q[0];
+    const bonus = ps.lastSceneMode === 'public' ? 12 : 0;
+    const nextTurn = turnCount + 1;
+    const nextChancePct = heldByQuiet
+      ? 0
+      : lw.intervalMode === 'auto'
+        ? nextTurn < 2
+          ? 0
+          : nextTurn === 2
+            ? Math.min(65, 25 + bonus)
+            : nextTurn === 3
+              ? Math.min(85, 50 + bonus)
+              : nextTurn === 4
+                ? Math.min(95, 75 + bonus)
+                : 100
+        : nextTurn >= interval
+          ? 100
+          : 0;
 
     state.pulseStatus = {
       ...ps,
+      intervalMode: lw.intervalMode,
       interval,
       turnCount,
       turnsLeft,
-      nextKind,
+      nextChancePct,
+      heldByQuiet,
+      diceHeld: heldByQuiet,
     };
   }
 
@@ -999,7 +1057,9 @@ export function setup(ctx) {
 
     if (!hasLivingWorld || !hasPulseStatus) {
       syncWarning =
-        'Old backend still active in memory — upload the new dist/backend.js and reload/restart Silent Director in Lumiverse.';
+        'Old backend still active in memory — upload dist/backend.js v' +
+        EXPECTED_BACKEND +
+        ' and reload/restart Silent Director in Lumiverse.';
     } else if (incoming.backendVersion && incoming.backendVersion !== EXPECTED_BACKEND) {
       syncWarning =
         `Backend v${incoming.backendVersion} is running (expected v${EXPECTED_BACKEND}). Reload/restart Lumiverse to apply the update.`;
@@ -1008,6 +1068,8 @@ export function setup(ctx) {
     }
 
     state = {
+      chatKey: typeof incoming.chatKey === 'string' ? incoming.chatKey : state.chatKey,
+      chatLabel: typeof incoming.chatLabel === 'string' ? incoming.chatLabel : state.chatLabel,
       activeDials: Array.isArray(incoming.activeDials) ? incoming.activeDials : state.activeDials,
       whisper: typeof incoming.whisper === 'string' ? incoming.whisper : state.whisper,
       sticky: typeof incoming.sticky === 'boolean' ? incoming.sticky : state.sticky,
@@ -1024,19 +1086,26 @@ export function setup(ctx) {
       livingWorld: hasLivingWorld
         ? {
             autoPulse: typeof incoming.livingWorld.autoPulse === 'boolean' ? incoming.livingWorld.autoPulse : true,
+            intervalMode: incoming.livingWorld.intervalMode === 'fixed' ? 'fixed' : 'auto',
             interval: Number(incoming.livingWorld.interval) || 4,
             quietGuard: typeof incoming.livingWorld.quietGuard === 'boolean' ? incoming.livingWorld.quietGuard : true,
             includeCast: typeof incoming.livingWorld.includeCast === 'boolean' ? incoming.livingWorld.includeCast : true,
-            pulseQueue: Array.isArray(incoming.livingWorld.pulseQueue) && incoming.livingWorld.pulseQueue.length
-              ? incoming.livingWorld.pulseQueue
-              : [...DEFAULT_LIVING_WORLD.pulseQueue],
+            autoDetectNpcs:
+              typeof incoming.livingWorld.autoDetectNpcs === 'boolean'
+                ? incoming.livingWorld.autoDetectNpcs
+                : true,
             cast: Array.isArray(incoming.livingWorld.cast) ? incoming.livingWorld.cast : [],
+            dismissedCount: Number(incoming.livingWorld.dismissedCount) || 0,
           }
         : state.livingWorld,
       pulseStatus: hasPulseStatus
         ? {
             ...DEFAULT_PULSE_STATUS,
             ...incoming.pulseStatus,
+            dicePct:
+              incoming.pulseStatus.dicePct && typeof incoming.pulseStatus.dicePct === 'object'
+                ? incoming.pulseStatus.dicePct
+                : state.pulseStatus.dicePct,
           }
         : state.pulseStatus,
     };
@@ -1061,6 +1130,7 @@ export function setup(ctx) {
 
   function rpc(type, payload = {}, timeoutMs = 4500) {
     const reqId = `sd_${Date.now()}_${++seq}`;
+    const chatHint = getChatHintFromUrl();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(reqId);
@@ -1071,7 +1141,7 @@ export function setup(ctx) {
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
       try {
-        ctx.sendToBackend({ type, reqId, ...payload });
+        ctx.sendToBackend({ type, reqId, chatHint, ...payload });
       } catch (err) {
         clearTimeout(timer);
         pending.delete(reqId);
@@ -1083,9 +1153,17 @@ export function setup(ctx) {
   function handleRpcError(type, err) {
     const isTimeout = /Timeout/i.test(String(err && err.message));
     syncWarning = isTimeout
-      ? `Backend didn't reply to "${type}". Make sure dist/backend.js v${EXPECTED_BACKEND} is uploaded and reload/restart Silent Director in Lumiverse.`
+      ? `Backend didn't reply to "${type}". Upload dist/backend.js v${EXPECTED_BACKEND} and reload/restart Silent Director in Lumiverse.`
       : `Sync error (${type}): ${err && err.message ? err.message : String(err)}`;
     syncWarnUI();
+  }
+
+  function checkChatRouteSwitch() {
+    const cur = getChatHintFromUrl();
+    if (cur && cur !== lastSeenHint) {
+      lastSeenHint = cur;
+      void rpc('sd_get').then(applyStateResponse).catch(() => {});
+    }
   }
 
   // ---------- Chat Top-Bar Button (Chat ONLY, strictly gated) ----------
@@ -1133,7 +1211,6 @@ export function setup(ctx) {
       if (r.bottom < window.innerHeight * 0.56 || r.top > window.innerHeight - 6) continue;
       if (!isElementActuallyVisible(el)) continue;
 
-      // Require a real chat composer container with at least 2 nearby controls (e.g. send + attach/toolbar)
       let container = el.parentElement;
       let hasComposerButtons = false;
       for (let depth = 0; depth < 4 && container && container !== document.body; depth++) {
@@ -1148,7 +1225,6 @@ export function setup(ctx) {
       }
       if (!hasComposerButtons) continue;
 
-      // When dropdown is closed, ensure no tab/drawer/modal is covering the composer!
       if (!isOpen && typeof document.elementFromPoint === 'function') {
         const cx = Math.round(Math.max(4, Math.min(window.innerWidth - 4, r.left + r.width * 0.5)));
         const cy = Math.round(Math.max(4, Math.min(window.innerHeight - 4, r.top + Math.min(r.height * 0.5, 22))));
@@ -1173,6 +1249,7 @@ export function setup(ctx) {
   }
 
   function mountIntoTopBar() {
+    checkChatRouteSwitch();
     const composer = findActiveChatComposer();
     if (!composer) {
       hideTopBtn();
@@ -1181,7 +1258,6 @@ export function setup(ctx) {
 
     const candidates = [];
     const nodes = document.querySelectorAll('button, [role="button"], a');
-
     for (let i = 0; i < nodes.length; i++) {
       const el = nodes[i];
       if (el === topBtn || el.closest('#sd_overlay') || el.closest('#sd_topbar_btn')) continue;
@@ -1216,10 +1292,7 @@ export function setup(ctx) {
     const rows = [];
     for (const c of candidates) {
       let row = rows.find((grp) => Math.abs(grp[0].cy - c.cy) <= 14);
-      if (!row) {
-        row = [];
-        rows.push(row);
-      }
+      if (!row) { row = []; rows.push(row); }
       row.push(c);
     }
 
@@ -1232,35 +1305,26 @@ export function setup(ctx) {
 
     const chosenRow = rows[0];
     chosenRow.sort((a, b) => b.rect.right - a.rect.right);
-
     const cluster = [chosenRow[0]];
     for (let i = 1; i < chosenRow.length; i++) {
       const prev = cluster[cluster.length - 1];
       const cur = chosenRow[i];
-      if (prev.rect.left - cur.rect.right <= 34) {
-        cluster.push(cur);
-      } else {
-        break;
-      }
+      if (prev.rect.left - cur.rect.right <= 34) cluster.push(cur);
+      else break;
     }
 
-    // Require at least 2 right-side header icons so we don't latch onto single-icon modals/tabs
     if (cluster.length < 2) {
       hideTopBtn();
       return;
     }
 
     const leftmost = cluster[cluster.length - 1];
-
     let insertBeforeEl = leftmost.el;
     let cur = leftmost.el;
     while (cur && cur.parentElement && cur.parentElement !== document.body) {
       const parentEl = cur.parentElement;
       const sharesNeighbor = cluster.some((c) => c.el !== leftmost.el && parentEl.contains(c.el));
-      if (sharesNeighbor) {
-        insertBeforeEl = cur;
-        break;
-      }
+      if (sharesNeighbor) { insertBeforeEl = cur; break; }
       cur = parentEl;
     }
 
@@ -1292,9 +1356,7 @@ export function setup(ctx) {
       topBtn.style.height = `${sz}px`;
       topBtn.style.top = `${Math.max(4, Math.round(leftmost.rect.top))}px`;
       topBtn.style.left = `${Math.max(8, Math.round(leftmost.rect.left - sz - 4))}px`;
-      if (topBtn.parentElement !== document.body) {
-        document.body.appendChild(topBtn);
-      }
+      if (topBtn.parentElement !== document.body) document.body.appendChild(topBtn);
     }
   }
 
@@ -1354,66 +1416,74 @@ export function setup(ctx) {
               <span class="sd-num">01</span>
               <span class="sd-sec-titles">
                 <span class="sd-sec-title">World Pulse</span>
-                <span class="sd-sec-sub" id="sd_pulse_sub">keeps the world alive automatically</span>
+                <span class="sd-sec-sub" id="sd_pulse_sub">reads the scene · throws dice</span>
               </span>
-              <span class="sd-sec-pill" id="sd_pulse_pill">0/4</span>
+              <span class="sd-sec-pill" id="sd_pulse_pill">AUTO</span>
               <span class="sd-plus">${PLUS_SVG}</span>
             </button>
             <div class="sd-sec-body">
               <div class="sd-explainer">
-                Slips 1 short background event into the chat every few replies so it isn't stuck as just you + {{char}} (still 1 API call).
+                Reads the chat automatically and rolls dice for 1 subtle background beat—no manual nudging needed (still 1 API call).
               </div>
 
               <div class="sd-row">
                 <div>
-                  <div class="sd-mini-title">Auto Background Beats</div>
-                  <div class="sd-sub">Turns on the automatic reply counter below.</div>
+                  <div class="sd-mini-title">Auto World Dice</div>
+                  <div class="sd-sub">Picks what fits the scene (cafe, hangout, street, etc.).</div>
                 </div>
-                <button type="button" class="sd-switch" id="sd_auto_switch" data-act="toggleAutoPulse" aria-label="Toggle Auto Background Beats"></button>
+                <button type="button" class="sd-switch" id="sd_auto_switch" data-act="toggleAutoPulse" aria-label="Toggle Auto World Dice"></button>
               </div>
 
               <div class="sd-row">
-                <span class="sd-label" style="flex:none;">Every</span>
+                <span class="sd-label" style="flex:none;">Pace</span>
                 <div class="sd-seg" id="sd_interval_seg">
+                  <button type="button" class="sd-seg-btn" data-pace="auto">🎲 Auto</button>
                   ${[2, 3, 4, 5, 6].map((n) => `<button type="button" class="sd-seg-btn" data-interval="${n}">${n}</button>`).join('')}
                 </div>
-                <span class="sd-label" style="flex:none;">replies</span>
               </div>
 
               <div class="sd-row">
                 <div>
                   <div class="sd-mini-title" style="font-size:11px;">Bedroom / Quiet Mode</div>
-                  <div class="sd-sub">Keeps crowds out of private scenes (uses hall/phone cues).</div>
+                  <div class="sd-sub">Blocks ALL calls, texts, knocks & NPCs during bedroom/intimate scenes.</div>
                 </div>
                 <button type="button" class="sd-switch" id="sd_quiet_switch" data-act="toggleQuietGuard" aria-label="Toggle Bedroom Quiet Mode"></button>
               </div>
 
               <div class="sd-clock-box">
                 <div class="sd-row">
-                  <span class="sd-sub" id="sd_clock_txt" style="color:#f8f2f5 !important;font-weight:700;">Next: Voices in 4 replies</span>
+                  <span class="sd-sub" id="sd_clock_txt" style="color:#f8f2f5 !important;font-weight:700;">Auto dice ready</span>
                   <span class="sd-scene-tag" id="sd_scene_tag">Neutral</span>
                 </div>
                 <div class="sd-beat-grid">
                   ${PULSE_META.map((p) => `
-                    <button type="button" class="sd-pulse-chip" data-force-kind="${p.id}" title="Queue ${esc(p.label)} for your next reply">
-                      <span class="sd-b-top">${esc(p.short)}</span>
+                    <button type="button" class="sd-pulse-chip" data-force-kind="${p.id}" title="Optional: override next dice roll with ${esc(p.label)}">
+                      <span class="sd-b-head">
+                        <span class="sd-b-top">${esc(p.short)}</span>
+                        <span class="sd-b-pct" data-pct-for="${p.id}">25%</span>
+                      </span>
                       <span class="sd-b-sub">${esc(p.hint)}</span>
                     </button>
                   `).join('')}
                 </div>
                 <div class="sd-row">
-                  <span class="sd-sub" style="font-size:9.5px;">Tap a card above to force it next reply.</span>
-                  <button type="button" class="sd-action-btn" id="sd_force_btn" data-act="forcePulse">Queue Next</button>
+                  <span class="sd-sub" id="sd_dice_hint" style="font-size:9.5px;">Automatic — tap a card only to override.</span>
+                  <button type="button" class="sd-action-btn" id="sd_force_btn" data-act="forcePulse">Roll Now</button>
                 </div>
               </div>
 
               <div style="display:flex;flex-direction:column;gap:6px;margin-top:2px;">
                 <div class="sd-row">
-                  <span class="sd-label">Recurring NPCs</span>
-                  <div style="display:flex;align-items:center;gap:6px;">
-                    <button type="button" class="sd-ghost-btn" id="sd_cast_include_btn" data-act="toggleIncludeCast">Roster: On</button>
-                    <button type="button" class="sd-ghost-btn" id="sd_cast_toggle_btn" data-act="toggleCastForm">+ Add</button>
+                  <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+                    <span class="sd-label">Recurring NPCs</span>
+                    <span class="sd-chat-scope" id="sd_chat_scope">This chat</span>
                   </div>
+                </div>
+                <div class="sd-row-wrap" style="justify-content:flex-start;">
+                  <button type="button" class="sd-ghost-btn" id="sd_autodetect_btn" data-act="toggleAutoDetect">Auto-Read: On</button>
+                  <button type="button" class="sd-ghost-btn" id="sd_cast_include_btn" data-act="toggleIncludeCast">Roster: On</button>
+                  <button type="button" class="sd-ghost-btn" id="sd_cast_toggle_btn" data-act="toggleCastForm">+ Add</button>
+                  <button type="button" class="sd-ghost-btn off" id="sd_undo_dismiss_btn" data-act="resetDismissed" style="display:none;">Restore hidden</button>
                 </div>
                 <div class="sd-form" id="sd_cast_form">
                   <div class="sd-row" style="gap:5px;">
@@ -1425,7 +1495,7 @@ export function setup(ctx) {
                   </div>
                   <input type="text" class="sd-input" id="sd_cast_tie" maxlength="120" placeholder="Relationship / vibe (e.g. dry coworker, ribs them)" />
                   <div class="sd-row" style="gap:5px;">
-                    <button type="button" class="sd-action-btn on" style="flex:1;" data-act="saveCast">Save NPC</button>
+                    <button type="button" class="sd-action-btn on" style="flex:1;" data-act="saveCast">Save to This Chat</button>
                     <button type="button" class="sd-ghost-btn" data-act="toggleCastForm">Cancel</button>
                   </div>
                 </div>
@@ -1436,7 +1506,7 @@ export function setup(ctx) {
 
           <div class="sd-elbow l2r"></div>
 
-          <!-- 02: DIRECTOR DIALS (RIGHT — ZIG-ZAG) -->
+          <!-- 02: DIRECTOR DIALS (RIGHT) -->
           <div class="sd-sec side-right" id="sd_sec_dials">
             <i class="sd-node"></i>
             <button type="button" class="sd-sec-head" data-sec="dials">
@@ -1501,7 +1571,7 @@ export function setup(ctx) {
 
           <div class="sd-elbow r2l"></div>
 
-          <!-- 03: ANTI-SLOP SHIELD (LEFT — ZIG-ZAG) -->
+          <!-- 03: ANTI-SLOP SHIELD (LEFT) -->
           <div class="sd-sec side-left" id="sd_sec_antislop">
             <i class="sd-node"></i>
             <button type="button" class="sd-sec-head" data-sec="antislop">
@@ -1550,7 +1620,7 @@ export function setup(ctx) {
 
       <div class="sd-footer">
         <div class="sd-footer-bar">
-          <button type="button" class="sd-footer-status" id="sd_footer_status" data-act="footerJump">BEAT 0/4 · VOICES</button>
+          <button type="button" class="sd-footer-status" id="sd_footer_status" data-act="footerJump">DICE: AUTO</button>
           <button type="button" class="sd-footer-btn" id="sd_footer_btn" data-act="footerAction">HIDE ↑</button>
         </div>
       </div>
@@ -1570,9 +1640,13 @@ export function setup(ctx) {
   const quietSwitchEl = overlay.querySelector('#sd_quiet_switch');
   const clockTxtEl = overlay.querySelector('#sd_clock_txt');
   const sceneTagEl = overlay.querySelector('#sd_scene_tag');
+  const diceHintEl = overlay.querySelector('#sd_dice_hint');
   const forceBtnEl = overlay.querySelector('#sd_force_btn');
+  const chatScopeEl = overlay.querySelector('#sd_chat_scope');
+  const autoDetectBtn = overlay.querySelector('#sd_autodetect_btn');
   const castIncludeBtn = overlay.querySelector('#sd_cast_include_btn');
   const castToggleBtn = overlay.querySelector('#sd_cast_toggle_btn');
+  const undoDismissBtn = overlay.querySelector('#sd_undo_dismiss_btn');
   const castFormEl = overlay.querySelector('#sd_cast_form');
   const castNameEl = overlay.querySelector('#sd_cast_name');
   const castStatusEl = overlay.querySelector('#sd_cast_status');
@@ -1606,9 +1680,7 @@ export function setup(ctx) {
     let top = 54;
     if (topBtn.isConnected) {
       const r = topBtn.getBoundingClientRect();
-      if (r.bottom > 0 && r.bottom < vvH * 0.4) {
-        top = Math.round(r.bottom + 8);
-      }
+      if (r.bottom > 0 && r.bottom < vvH * 0.4) top = Math.round(r.bottom + 8);
     }
     top = Math.max(46, Math.min(vvH - 180, top));
     dropdownEl.style.top = `${top}px`;
@@ -1642,7 +1714,6 @@ export function setup(ctx) {
           : activeAnything
             ? `<span class="sd-tb-dot"></span>`
             : '';
-
     topBtn.innerHTML = `${TOPBAR_ICON_SVG}${badgeHtml}`;
     topBtn.classList.toggle('open', isOpen);
     topBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
@@ -1664,52 +1735,108 @@ export function setup(ctx) {
     autoSwitchEl.classList.toggle('on', lw.autoPulse);
     quietSwitchEl.classList.toggle('on', lw.quietGuard);
 
-    pulsePillEl.textContent = ps.forcePulse ? 'NEXT!' : lw.autoPulse ? `${ps.turnCount}/${lw.interval}` : 'OFF';
-    const castActive = lw.cast.filter((m) => m.status !== 'muted').length;
-    pulseSubEl.textContent = lw.autoPulse
-      ? `${castActive} NPC · every ${lw.interval} replies`
-      : 'auto beats paused';
+    const activeNpcCount = lw.cast.filter((m) => m.status !== 'muted').length;
 
+    if (ps.forcePulse) {
+      pulsePillEl.textContent = '1X';
+    } else if (!lw.autoPulse) {
+      pulsePillEl.textContent = 'OFF';
+    } else if (ps.heldByQuiet) {
+      pulsePillEl.textContent = 'HOLD';
+    } else if (lw.intervalMode === 'auto') {
+      pulsePillEl.textContent = `${ps.nextChancePct}%`;
+    } else {
+      pulsePillEl.textContent = `${ps.turnCount}/${lw.interval}`;
+    }
+
+    pulseSubEl.textContent = ps.heldByQuiet
+      ? 'bedroom mode · no interruptions'
+      : lw.autoPulse
+        ? `${activeNpcCount} NPC · ${lw.intervalMode === 'auto' ? 'smart dice' : `every ${lw.interval} replies`}`
+        : 'auto dice paused';
+
+    overlay.querySelectorAll('[data-pace]').forEach((b) => {
+      b.classList.toggle('on', lw.intervalMode === 'auto');
+    });
     overlay.querySelectorAll('[data-interval]').forEach((b) => {
-      b.classList.toggle('on', Number(b.dataset.interval) === lw.interval);
+      b.classList.toggle('on', lw.intervalMode === 'fixed' && Number(b.dataset.interval) === lw.interval);
     });
 
-    const nextLabel = PULSE_NAME[ps.nextKind] || 'Voices';
-    clockTxtEl.textContent = ps.forcePulse
-      ? `Queued next reply: ${nextLabel}`
-      : lw.autoPulse
-        ? `Next: ${nextLabel} in ${ps.turnsLeft} ${ps.turnsLeft === 1 ? 'reply' : 'replies'}`
-        : 'Auto beats off — tap a card to queue manually';
+    if (ps.forcePulse) {
+      const label = ps.forcedKind ? PULSE_NAME[ps.forcedKind] || 'Dice Roll' : 'Random Dice Roll';
+      clockTxtEl.textContent = `Override next reply: ${label}`;
+    } else if (!lw.autoPulse) {
+      clockTxtEl.textContent = 'Auto dice off';
+    } else if (ps.heldByQuiet) {
+      clockTxtEl.textContent = 'Paused — private / bedroom scene';
+    } else if (lw.intervalMode === 'auto') {
+      const lastBit = ps.lastPulseKind ? ` · Last: ${PULSE_NAME[ps.lastPulseKind]}` : '';
+      clockTxtEl.textContent = `Next reply: ~${ps.nextChancePct}% chance to roll${lastBit}`;
+    } else {
+      const lastBit = ps.lastPulseKind ? ` · Last: ${PULSE_NAME[ps.lastPulseKind]}` : '';
+      clockTxtEl.textContent = `Rolls in ${ps.turnsLeft} ${ps.turnsLeft === 1 ? 'reply' : 'replies'}${lastBit}`;
+    }
 
-    sceneTagEl.textContent =
-      ps.lastSceneMode === 'quiet' ? 'Quiet Mode' : ps.lastSceneMode === 'public' ? 'Public' : 'Neutral';
-    sceneTagEl.className = `sd-scene-tag${ps.lastSceneMode === 'quiet' ? ' quiet' : ps.lastSceneMode === 'public' ? ' public' : ''}`;
+    const mode = ps.lastSceneMode || 'neutral';
+    sceneTagEl.textContent = SCENE_LABELS[mode] || 'Neutral';
+    sceneTagEl.className = `sd-scene-tag${mode !== 'neutral' ? ` ${mode}` : ''}`;
 
+    const pctMap = ps.dicePct || {};
     overlay.querySelectorAll('[data-force-kind]').forEach((b) => {
       const k = b.dataset.forceKind;
-      const isForced = ps.forcePulse && (ps.forcedKind || ps.nextKind) === k;
+      const isForced = ps.forcePulse && ps.forcedKind === k;
       b.classList.toggle('forced', isForced);
-      b.classList.toggle('next', !ps.forcePulse && lw.autoPulse && ps.nextKind === k);
+      b.classList.toggle('held', !isForced && Boolean(ps.heldByQuiet));
+      const pctEl = b.querySelector(`[data-pct-for="${k}"]`);
+      if (pctEl) {
+        pctEl.textContent = isForced ? 'NEXT' : ps.heldByQuiet ? 'HOLD' : `${pctMap[k] ?? 25}%`;
+      }
     });
 
     forceBtnEl.classList.toggle('on', ps.forcePulse);
-    forceBtnEl.textContent = ps.forcePulse ? 'Queued ✓' : 'Queue Next';
+    forceBtnEl.textContent = ps.forcePulse ? (ps.forcedKind ? 'Override ✓' : 'Rolling ✓') : 'Roll Now';
+    diceHintEl.textContent = ps.heldByQuiet
+      ? 'Quiet Mode holds auto beats; tap only to force.'
+      : 'Automatic — tap a card only to override.';
 
+    chatScopeEl.textContent = state.chatLabel
+      ? `This chat · ${state.chatLabel}`
+      : 'This chat only';
+
+    autoDetectBtn.textContent = lw.autoDetectNpcs ? 'Auto-Read: On' : 'Auto-Read: Off';
+    autoDetectBtn.classList.toggle('off', !lw.autoDetectNpcs);
     castIncludeBtn.textContent = lw.includeCast ? 'Roster: On' : 'Roster: Off';
+    castIncludeBtn.classList.toggle('off', !lw.includeCast);
     castToggleBtn.textContent = showCastForm ? 'Close' : '+ Add';
     castFormEl.classList.toggle('open', showCastForm);
 
+    if (lw.dismissedCount > 0) {
+      undoDismissBtn.style.display = 'inline-flex';
+      undoDismissBtn.textContent = `Restore (${lw.dismissedCount})`;
+    } else {
+      undoDismissBtn.style.display = 'none';
+    }
+
     if (!lw.cast.length) {
-      castChipsEl.innerHTML = `<span class="sd-sub">No NPCs pinned yet. Tap <b>+ Add</b> so replies bring in friends/coworkers instead of only random strangers.</span>`;
+      castChipsEl.innerHTML = `<span class="sd-sub">${
+        lw.autoDetectNpcs
+          ? 'Auto-Read scans this chat for named NPCs as you play. Tap <b>+ Add</b> to pin someone early.'
+          : 'No NPCs saved for this chat yet. Tap <b>+ Add</b> to pin one here.'
+      }</span>`;
     } else {
       castChipsEl.innerHTML = lw.cast
         .map((m) => {
           const stLabel = m.status === 'active' ? 'In Play' : m.status === 'offscreen' ? 'Off' : 'Muted';
+          const autoTag = m.source === 'auto' ? `<span class="sd-auto-tag">AUTO</span>` : '';
+          const tip = m.source === 'auto'
+            ? `${m.name} (${m.tie || 'auto-read from chat'}) — tap to cycle or × to hide`
+            : `${m.tie || m.name} — tap to cycle In Play / Off / Muted`;
           return `
-            <span class="sd-cast-chip ${m.status}" role="button" tabindex="0" data-cycle-cast="${esc(m.id)}" title="${esc(m.tie || m.name)} — tap to cycle In Play / Off / Muted">
+            <span class="sd-cast-chip ${m.status}" role="button" tabindex="0" data-cycle-cast="${esc(m.id)}" title="${esc(tip)}">
               <span>${esc(m.name)}</span>
+              ${autoTag}
               <span class="sd-cast-state">${stLabel}</span>
-              <button type="button" class="sd-x" data-del-cast="${esc(m.id)}" title="Remove">×</button>
+              <button type="button" class="sd-x" data-del-cast="${esc(m.id)}" title="Remove from this chat">×</button>
             </span>
           `;
         })
@@ -1746,9 +1873,7 @@ export function setup(ctx) {
       b.classList.toggle('on', b.dataset.mode === (state.sticky ? 'sticky' : 'once'));
     });
 
-    if (document.activeElement !== whisperEl) {
-      whisperEl.value = state.whisper;
-    }
+    if (document.activeElement !== whisperEl) whisperEl.value = state.whisper;
     clearBtnEl.disabled = n === 0 && !state.pulseStatus.forcePulse;
   }
 
@@ -1797,18 +1922,22 @@ export function setup(ctx) {
     const parts = [];
     if (n > 0) parts.push(`${n} ARMED${state.sticky ? ' LOCK' : ''}`);
     if (ps.forcePulse) {
-      parts.push(`QUEUED: ${(PULSE_NAME[ps.nextKind] || 'VOICES').toUpperCase()}`);
-    } else if (lw.autoPulse) {
-      parts.push(`BEAT ${ps.turnCount}/${lw.interval} · ${(PULSE_NAME[ps.nextKind] || 'VOICES').toUpperCase()}`);
+      parts.push(`OVERRIDE: ${(ps.forcedKind ? PULSE_NAME[ps.forcedKind] : 'DICE ROLL').toUpperCase()}`);
+    } else if (!lw.autoPulse) {
+      parts.push('DICE OFF');
+    } else if (ps.heldByQuiet) {
+      parts.push('BEDROOM · HOLD');
+    } else if (lw.intervalMode === 'auto') {
+      parts.push(`DICE: ${ps.nextChancePct}% · ${(SCENE_LABELS[ps.lastSceneMode] || 'NEUTRAL').toUpperCase()}`);
     } else {
-      parts.push('BEATS OFF');
+      parts.push(`ROLL ${ps.turnCount}/${lw.interval} · ${(SCENE_LABELS[ps.lastSceneMode] || 'NEUTRAL').toUpperCase()}`);
     }
     if (state.antiSlop.enabled) parts.push('SHIELD');
 
     footerStatusEl.textContent = parts.join(' · ');
     const canClear = n > 0 || ps.forcePulse;
     footerBtnEl.textContent = canClear ? 'CLEAR ↺' : 'HIDE ↑';
-    footerBtnEl.title = canClear ? 'Clear armed dials & queued beat' : 'Close dropdown';
+    footerBtnEl.title = canClear ? 'Clear armed dials & manual override' : 'Close dropdown';
   }
 
   function syncAll() {
@@ -1837,9 +1966,7 @@ export function setup(ctx) {
         sticky: state.sticky,
       });
       applyStateResponse(res);
-    } catch (err) {
-      handleRpcError('sd_set_dials', err);
-    }
+    } catch (err) { handleRpcError('sd_set_dials', err); }
   }
 
   async function pushLivingWorld(patch) {
@@ -1847,11 +1974,18 @@ export function setup(ctx) {
     recomputeLocalPulseStatus();
     syncAll();
     try {
-      const res = await rpc('sd_set_living_world', { livingWorld: state.livingWorld });
+      const res = await rpc('sd_set_living_world', {
+        livingWorld: {
+          autoPulse: state.livingWorld.autoPulse,
+          intervalMode: state.livingWorld.intervalMode,
+          interval: state.livingWorld.interval,
+          quietGuard: state.livingWorld.quietGuard,
+          includeCast: state.livingWorld.includeCast,
+          autoDetectNpcs: state.livingWorld.autoDetectNpcs,
+        },
+      });
       applyStateResponse(res);
-    } catch (err) {
-      handleRpcError('sd_set_living_world', err);
-    }
+    } catch (err) { handleRpcError('sd_set_living_world', err); }
   }
 
   async function pushForcePulse(kind) {
@@ -1860,21 +1994,14 @@ export function setup(ctx) {
     if (ps.forcePulse && (ps.forcedKind || null) === reqKind) {
       state.pulseStatus = { ...ps, forcePulse: false, forcedKind: null };
     } else {
-      state.pulseStatus = {
-        ...ps,
-        forcePulse: true,
-        forcedKind: reqKind,
-        nextKind: reqKind || ps.nextKind,
-      };
+      state.pulseStatus = { ...ps, forcePulse: true, forcedKind: reqKind };
     }
     recomputeLocalPulseStatus();
     syncAll();
     try {
       const res = await rpc('sd_force_pulse', reqKind ? { kind: reqKind } : {});
       applyStateResponse(res);
-    } catch (err) {
-      handleRpcError('sd_force_pulse', err);
-    }
+    } catch (err) { handleRpcError('sd_force_pulse', err); }
   }
 
   async function pushAntiSlop(patch) {
@@ -1883,9 +2010,7 @@ export function setup(ctx) {
     try {
       const res = await rpc('sd_set_antislop', { antiSlop: state.antiSlop });
       applyStateResponse(res);
-    } catch (err) {
-      handleRpcError('sd_set_antislop', err);
-    }
+    } catch (err) { handleRpcError('sd_set_antislop', err); }
   }
 
   function openSheet() {
@@ -1911,12 +2036,24 @@ export function setup(ctx) {
     }
   }
 
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) {
-      closeSheet();
-      return;
-    }
+  function submitCast() {
+    const name = castNameEl.value.trim();
+    if (!name) return;
+    const tie = castTieEl.value.trim();
+    const status = castStatusEl.value === 'active' ? 'active' : 'offscreen';
+    void rpc('sd_add_cast', { name, tie, status })
+      .then((res) => {
+        castNameEl.value = '';
+        castTieEl.value = '';
+        castStatusEl.value = 'offscreen';
+        showCastForm = false;
+        applyStateResponse(res);
+      })
+      .catch((err) => handleRpcError('sd_add_cast', err));
+  }
 
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) { closeSheet(); return; }
     const target = e.target;
 
     const secBtn = target?.closest?.('[data-sec]');
@@ -1924,17 +2061,21 @@ export function setup(ctx) {
       const sec = secBtn.dataset.sec;
       if (openSections.has(sec)) openSections.delete(sec);
       else openSections.add(sec);
-      try {
-        localStorage.setItem(SEC_KEY, JSON.stringify(Array.from(openSections)));
-      } catch {}
+      try { localStorage.setItem(SEC_KEY, JSON.stringify(Array.from(openSections))); } catch {}
       syncSectionsUI();
+      return;
+    }
+
+    const paceBtn = target?.closest?.('[data-pace]');
+    if (paceBtn) {
+      void pushLivingWorld({ intervalMode: 'auto' });
       return;
     }
 
     const intervalBtn = target?.closest?.('[data-interval]');
     if (intervalBtn) {
       const iv = Number(intervalBtn.dataset.interval);
-      if (Number.isFinite(iv)) void pushLivingWorld({ interval: iv });
+      if (Number.isFinite(iv)) void pushLivingWorld({ intervalMode: 'fixed', interval: iv });
       return;
     }
 
@@ -1948,7 +2089,11 @@ export function setup(ctx) {
     if (delCastBtn) {
       e.stopPropagation();
       const id = delCastBtn.dataset.delCast;
+      const targetEntry = state.livingWorld.cast.find((m) => m.id === id);
       state.livingWorld.cast = state.livingWorld.cast.filter((m) => m.id !== id);
+      if (targetEntry && targetEntry.source === 'auto') {
+        state.livingWorld.dismissedCount = (state.livingWorld.dismissedCount || 0) + 1;
+      }
       syncAll();
       void rpc('sd_del_cast', { id }).then(applyStateResponse).catch((err) => handleRpcError('sd_del_cast', err));
       return;
@@ -1959,7 +2104,7 @@ export function setup(ctx) {
       const id = cycleCastBtn.dataset.cycleCast;
       const order = ['active', 'offscreen', 'muted'];
       state.livingWorld.cast = state.livingWorld.cast.map((m) =>
-        m.id === id ? { ...m, status: order[(order.indexOf(m.status) + 1) % order.length] } : m,
+        m.id === id ? { ...m, status: order[(order.indexOf(m.status) + 1) % order.length], statusLocked: true } : m,
       );
       syncAll();
       void rpc('sd_cycle_cast', { id }).then(applyStateResponse).catch((err) => handleRpcError('sd_cycle_cast', err));
@@ -2009,9 +2154,7 @@ export function setup(ctx) {
     const sugBtn = target?.closest?.('[data-add-suggest]');
     if (sugBtn) {
       const phrase = sugBtn.dataset.addSuggest?.trim();
-      if (phrase) {
-        void pushAntiSlop({ customBans: [...state.antiSlop.customBans, phrase], enabled: true });
-      }
+      if (phrase) void pushAntiSlop({ customBans: [...state.antiSlop.customBans, phrase], enabled: true });
       return;
     }
 
@@ -2024,12 +2167,9 @@ export function setup(ctx) {
     } else if (act === 'footerJump') {
       const targetSec = armedCount() > 0 ? 'dials' : 'pulse';
       openSections.add(targetSec);
-      try {
-        localStorage.setItem(SEC_KEY, JSON.stringify(Array.from(openSections)));
-      } catch {}
+      try { localStorage.setItem(SEC_KEY, JSON.stringify(Array.from(openSections))); } catch {}
       syncSectionsUI();
-      const targetEl = targetSec === 'dials' ? secDialsEl : secPulseEl;
-      targetEl?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      (targetSec === 'dials' ? secDialsEl : secPulseEl)?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
     } else if (act === 'footerAction') {
       if (armedCount() > 0 || state.pulseStatus.forcePulse) {
         state.activeDials = [];
@@ -2045,8 +2185,12 @@ export function setup(ctx) {
       void pushLivingWorld({ autoPulse: !state.livingWorld.autoPulse });
     } else if (act === 'toggleQuietGuard') {
       void pushLivingWorld({ quietGuard: !state.livingWorld.quietGuard });
+    } else if (act === 'toggleAutoDetect') {
+      void pushLivingWorld({ autoDetectNpcs: !state.livingWorld.autoDetectNpcs });
     } else if (act === 'toggleIncludeCast') {
       void pushLivingWorld({ includeCast: !state.livingWorld.includeCast });
+    } else if (act === 'resetDismissed') {
+      void rpc('sd_reset_dismissed').then(applyStateResponse).catch((err) => handleRpcError('sd_reset_dismissed', err));
     } else if (act === 'forcePulse') {
       void pushForcePulse(null);
     } else if (act === 'toggleCastForm') {
@@ -2054,19 +2198,7 @@ export function setup(ctx) {
       syncPulseUI();
       if (showCastForm) castNameEl.focus();
     } else if (act === 'saveCast') {
-      const name = castNameEl.value.trim();
-      const tie = castTieEl.value.trim();
-      const status = castStatusEl.value === 'active' ? 'active' : 'offscreen';
-      if (!name) return;
-      void rpc('sd_add_cast', { name, tie, status })
-        .then((res) => {
-          castNameEl.value = '';
-          castTieEl.value = '';
-          castStatusEl.value = 'offscreen';
-          showCastForm = false;
-          applyStateResponse(res);
-        })
-        .catch((err) => handleRpcError('sd_add_cast', err));
+      submitCast();
     } else if (act === 'toggleNewForm') {
       showNewForm = !showNewForm;
       syncDialsUI();
@@ -2103,29 +2235,10 @@ export function setup(ctx) {
   });
 
   banInputEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      addCustomBan();
-    }
+    if (e.key === 'Enter') { e.preventDefault(); addCustomBan(); }
   });
-
   castTieEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      const name = castNameEl.value.trim();
-      if (!name) return;
-      const tie = castTieEl.value.trim();
-      const status = castStatusEl.value === 'active' ? 'active' : 'offscreen';
-      void rpc('sd_add_cast', { name, tie, status })
-        .then((res) => {
-          castNameEl.value = '';
-          castTieEl.value = '';
-          castStatusEl.value = 'offscreen';
-          showCastForm = false;
-          applyStateResponse(res);
-        })
-        .catch((err) => handleRpcError('sd_add_cast', err));
-    }
+    if (e.key === 'Enter') { e.preventDefault(); submitCast(); }
   });
 
   whisperEl.addEventListener('input', () => {
@@ -2134,23 +2247,12 @@ export function setup(ctx) {
     syncPreviewAndFooter();
     clearBtnEl.disabled = armedCount() === 0 && !state.pulseStatus.forcePulse;
     if (whisperTimer) clearTimeout(whisperTimer);
-    whisperTimer = setTimeout(() => {
-      void pushDials({ whisper: state.whisper });
-    }, 280);
+    whisperTimer = setTimeout(() => { void pushDials({ whisper: state.whisper }); }, 280);
   });
 
-  const onKeyDown = (e) => {
-    if (e.key === 'Escape' && isOpen) closeSheet();
-  };
-  const onViewportChange = () => {
-    scheduleMount();
-    if (isOpen) placeDropdown();
-  };
-  const onAnyTap = () => {
-    // Re-check tab visibility shortly after any navigation/tab tap
-    setTimeout(scheduleMount, 80);
-    setTimeout(scheduleMount, 280);
-  };
+  const onKeyDown = (e) => { if (e.key === 'Escape' && isOpen) closeSheet(); };
+  const onViewportChange = () => { scheduleMount(); if (isOpen) placeDropdown(); };
+  const onAnyTap = () => { setTimeout(scheduleMount, 80); setTimeout(scheduleMount, 280); };
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onViewportChange);
@@ -2161,7 +2263,6 @@ export function setup(ctx) {
   document.addEventListener('click', onAnyTap, true);
   window.visualViewport?.addEventListener('resize', onViewportChange);
 
-  // Initial mount & sync + lightweight guard interval for CSS-only tab switches
   syncAll();
   mountIntoTopBar();
   mountTimer = setTimeout(mountIntoTopBar, 320);
