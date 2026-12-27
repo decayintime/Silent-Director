@@ -1,11 +1,11 @@
 {
-  "version": "1.2.2",
+  "version": "1.2.3",
   "name": "Silent Director",
   "identifier": "silent_director",
   "author": "decayintime",
   "github": "https://github.com/decayintime/SilentDirector-Lumiverse",
   "homepage": "https://github.com/decayintime/SilentDirector-Lumiverse",
-  "description": "Chat-only top-bar Living-World Smart Dice, per-chat auto-detected NPC cast, true no-interrupt Bedroom/Quiet Mode, 1-tap pacing & world dials, custom OOC templates, and persistent Anti-Slop Shield for Lumiverse. 1 API call, zero ((OOC)) clutter.",
+  "description": "Chat-only top-bar Living-World Smart Dice, editable per-chat NPC List & Auto-Read scanner, true no-interrupt Bedroom/Quiet Mode, 1-tap pacing & world dials, custom OOC templates, and persistent Anti-Slop Shield for Lumiverse. 1 API call, zero ((OOC)) clutter.",
   "permissions": [
     "interceptor"
   ],
