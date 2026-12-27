@@ -5,7 +5,7 @@
   "author": "decayintime",
   "github": "https://github.com/decayintime/SilentDirector-Lumiverse",
   "homepage": "https://github.com/decayintime/SilentDirector-Lumiverse",
-  "description": "Sleek top-bar Living-World pulse clock, Mini Scene Cast, 1-tap pacing & world dials, custom OOC templates, and persistent Anti-Slop Shield for Lumiverse. 1 API call, zero ((OOC)) clutter.",
+  "description": "Chat-only top-bar Living-World pulse clock, recurring NPC cast, 1-tap pacing & world dials, custom OOC templates, and persistent Anti-Slop Shield for Lumiverse. 1 API call, zero ((OOC)) clutter.",
   "permissions": [
     "interceptor"
   ],
