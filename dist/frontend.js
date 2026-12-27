@@ -1,13 +1,17 @@
 /**
- * Silent Director v1.2.0 — Lumiverse Spindle Frontend (compiled dist/frontend.js)
+ * Silent Director v1.2.1 — Lumiverse Spindle Frontend (dist/frontend.js)
  *
- * - Persistent Chat Top-Bar trigger ONLY (no composer icon, no floating pill).
- * - Sleek dark plum-charcoal + pastel pink circuit-node dropdown anchored under the top bar:
- *     01 WORLD PULSE     (Auto-Pulse clock, Quiet Guard, Force Next, Mini Scene Cast)
- *     02 DIRECTOR DIALS  (4 Living-World + 6 Pacing/Tone + My Templates + Whisper + Reset/Sticky)
- *     03 ANTI-SLOP       (Persistent Light / Strict / Custom Shield + custom banned words)
- * - Single-sided vertical rail with hollow `○` nodes + collapsible `+` cards for narrow mobile screens.
+ * Fixes in v1.2.1:
+ * - True zig-zag alternating circuit rail (01 LEFT -> curve -> 02 RIGHT -> curve -> 03 LEFT -> footer)
+ * - Synced optimistic updates across counter, beat text, beat buttons, Queue Next, and footer bar
+ * - Clear plain-English labels (no cryptic jargon) + high-contrast pink ON switches
+ * - Inline backend sync warning banner if old backend v1.1.0 is still loaded or RPC times out
+ * - Strict Chat-Only persistence: hides immediately when switching tabs or opening overlays/drawers
+ *   (watches class/style/hidden/aria-hidden/data-state + checks composer occlusion via elementFromPoint)
+ * - Clear footer bar: left side jumps to active section, right button clearly reads CLEAR or HIDE
  */
+
+const EXPECTED_BACKEND = '1.2.1';
 
 const TOPBAR_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
@@ -26,28 +30,18 @@ const PLUS_SVG =
   '<path d="M12 5v14M5 12h14"/>' +
   '</svg>';
 
-const RESET_SVG =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
-  '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>' +
-  '</svg>';
-
-const UP_SVG =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
-  '<path d="M12 19V5M6 11l6-6 6 6"/>' +
-  '</svg>';
-
 const PULSE_META = [
-  { id: 'voices', label: 'Voices', short: 'Overheard' },
-  { id: 'contact', label: 'Contact', short: 'Ping' },
-  { id: 'pivot', label: 'Pivot', short: 'Move' },
-  { id: 'npc_char', label: 'NPC -> Char', short: 'To Char' },
+  { id: 'voices', label: 'Voices', short: 'Voices', hint: 'overheard line' },
+  { id: 'contact', label: 'Text/Call', short: 'Text/Call', hint: 'phone or errand' },
+  { id: 'pivot', label: "Let's Go", short: "Let's Go", hint: 'pitch a plan' },
+  { id: 'npc_char', label: 'NPC Talk', short: 'NPC Talk', hint: 'talks to {{char}}' },
 ];
 
 const PULSE_NAME = {
   voices: 'Voices',
-  contact: 'Contact',
-  pivot: 'Pivot',
-  npc_char: 'NPC -> Char',
+  contact: 'Text/Call',
+  pivot: "Let's Go",
+  npc_char: 'NPC Talk',
 };
 
 const WORLD_DIALS = [
@@ -74,6 +68,26 @@ const QUICK_BAN_SUGGESTIONS = [
   'breath hitched',
   'chuckles darkly',
 ];
+
+const DEFAULT_LIVING_WORLD = {
+  autoPulse: true,
+  interval: 4,
+  quietGuard: true,
+  includeCast: true,
+  pulseQueue: ['voices', 'contact', 'pivot', 'npc_char'],
+  cast: [],
+};
+
+const DEFAULT_PULSE_STATUS = {
+  turnCount: 0,
+  interval: 4,
+  turnsLeft: 4,
+  nextKind: 'voices',
+  forcePulse: false,
+  forcedKind: null,
+  lastPulseKind: null,
+  lastSceneMode: 'neutral',
+};
 
 const STYLE_CSS = `
 /* ---------- Chat Top-Bar Button ---------- */
@@ -104,8 +118,8 @@ const STYLE_CSS = `
   transform: scale(0.92) !important;
 }
 #sd_topbar_btn.open {
-  background: rgba(239, 183, 202, 0.18) !important;
-  color: #f3c4d3 !important;
+  background: rgba(239, 183, 202, 0.2) !important;
+  color: #f8dce5 !important;
 }
 #sd_topbar_btn .sd-tb-badge {
   position: absolute !important;
@@ -137,12 +151,12 @@ const STYLE_CSS = `
   pointer-events: none !important;
 }
 
-/* ---------- Backdrop + Circuit-Node Dropdown ---------- */
+/* ---------- Backdrop + Zig-Zag Circuit Dropdown ---------- */
 #sd_overlay {
   position: fixed !important;
   inset: 0 !important;
   z-index: 41050 !important;
-  background: rgba(8, 6, 14, 0.42) !important;
+  background: rgba(8, 6, 14, 0.44) !important;
   opacity: 0 !important;
   pointer-events: none !important;
   transition: opacity 0.18s ease !important;
@@ -163,16 +177,16 @@ const STYLE_CSS = `
   position: fixed !important;
   top: 56px;
   right: 10px;
-  width: min(358px, calc(100vw - 20px)) !important;
-  max-height: min(74dvh, calc(100dvh - 74px));
+  width: min(362px, calc(100vw - 20px)) !important;
+  max-height: min(76dvh, calc(100dvh - 72px));
   display: flex !important;
   flex-direction: column !important;
   border-radius: 22px !important;
-  background: linear-gradient(180deg, rgba(30, 22, 42, 0.96) 0%, rgba(19, 16, 27, 0.97) 100%) !important;
+  background: linear-gradient(180deg, rgba(30, 22, 42, 0.96) 0%, rgba(18, 15, 26, 0.98) 100%) !important;
   backdrop-filter: blur(12px) saturate(135%) !important;
   -webkit-backdrop-filter: blur(12px) saturate(135%) !important;
-  border: 1px solid rgba(239, 183, 202, 0.22) !important;
-  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.03) inset !important;
+  border: 1px solid rgba(239, 183, 202, 0.24) !important;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.03) inset !important;
   overflow: hidden !important;
   transform: translateY(-8px) scale(0.975) !important;
   transform-origin: top right !important;
@@ -182,13 +196,13 @@ const STYLE_CSS = `
   transform: translateY(0) scale(1) !important;
 }
 
-/* Compact Header Strip */
+/* Header Strip */
 #sd_overlay .sd-head {
   display: flex !important;
   align-items: center !important;
   justify-content: space-between !important;
-  padding: 12px 14px 10px !important;
-  border-bottom: 1px solid rgba(239, 183, 202, 0.12) !important;
+  padding: 11px 14px 9px !important;
+  border-bottom: 1px solid rgba(239, 183, 202, 0.14) !important;
   flex: none !important;
 }
 #sd_overlay .sd-head-left {
@@ -205,14 +219,14 @@ const STYLE_CSS = `
   color: #f8f2f5 !important;
 }
 #sd_overlay .sd-chip-meta {
-  font-size: 9.5px !important;
+  font-size: 9px !important;
   font-weight: 800 !important;
   letter-spacing: 0.05em !important;
   text-transform: uppercase !important;
   padding: 2px 7px !important;
   border-radius: 999px !important;
   background: rgba(239, 183, 202, 0.14) !important;
-  border: 1px solid rgba(239, 183, 202, 0.26) !important;
+  border: 1px solid rgba(239, 183, 202, 0.28) !important;
   color: #f3c4d3 !important;
   flex: none !important;
 }
@@ -229,64 +243,161 @@ const STYLE_CSS = `
   flex: none !important;
 }
 
-/* Scrollable Body + Vertical Circuit Rail */
+/* Sync Diagnostic Warning Banner (only visible on error / stale backend) */
+#sd_overlay .sd-warn {
+  display: none !important;
+  margin: 8px 12px 0 !important;
+  padding: 7px 10px !important;
+  border-radius: 10px !important;
+  background: rgba(248, 113, 113, 0.14) !important;
+  border: 1px solid rgba(248, 113, 113, 0.42) !important;
+  color: #fecaca !important;
+  font-size: 10.5px !important;
+  line-height: 1.35 !important;
+  flex: none !important;
+}
+#sd_overlay .sd-warn.show {
+  display: block !important;
+}
+
+/* Scroll Area + Zig-Zag Circuit Rail */
 #sd_overlay .sd-scroll {
   overflow-y: auto !important;
   -webkit-overflow-scrolling: touch !important;
-  padding: 12px 12px 10px 10px !important;
+  padding: 12px 12px 2px !important;
   flex: 1 1 auto !important;
   min-height: 0 !important;
 }
-#sd_overlay .sd-rail {
-  position: relative !important;
+#sd_overlay .sd-zigzag {
   display: flex !important;
   flex-direction: column !important;
-  gap: 10px !important;
-  padding-left: 18px !important;
-}
-#sd_overlay .sd-rail::before {
-  content: "" !important;
-  position: absolute !important;
-  left: 5px !important;
-  top: 12px !important;
-  bottom: 8px !important;
-  width: 1px !important;
-  background: linear-gradient(180deg, rgba(239, 183, 202, 0.42) 0%, rgba(239, 183, 202, 0.24) 85%, rgba(239, 183, 202, 0.55) 100%) !important;
-  pointer-events: none !important;
 }
 
-/* Accordion Section */
+/* Alternating Section Tracks */
 #sd_overlay .sd-sec {
   position: relative !important;
   display: flex !important;
   flex-direction: column !important;
   gap: 7px !important;
 }
+#sd_overlay .sd-sec.side-left {
+  padding-left: 18px !important;
+}
+#sd_overlay .sd-sec.side-right {
+  padding-right: 18px !important;
+}
+
+/* Vertical rail segment hugging the active side */
+#sd_overlay .sd-sec.side-left::before {
+  content: "" !important;
+  position: absolute !important;
+  left: 5px !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  width: 1px !important;
+  background: rgba(239, 183, 202, 0.42) !important;
+  pointer-events: none !important;
+}
+#sd_overlay .sd-sec.first.side-left::before {
+  top: 15px !important;
+}
+#sd_overlay .sd-sec.side-right::before {
+  content: "" !important;
+  position: absolute !important;
+  right: 5px !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  width: 1px !important;
+  background: rgba(239, 183, 202, 0.42) !important;
+  pointer-events: none !important;
+}
+
+/* Hollow / Glowing Circuit Nodes */
 #sd_overlay .sd-node {
   position: absolute !important;
-  left: -17px !important;
-  top: 13px !important;
-  width: 9px !important;
-  height: 9px !important;
+  top: 14px !important;
+  width: 10px !important;
+  height: 10px !important;
   border-radius: 50% !important;
   background: #1c1528 !important;
-  border: 1.5px solid rgba(239, 183, 202, 0.65) !important;
+  border: 1.5px solid rgba(239, 183, 202, 0.72) !important;
   pointer-events: none !important;
+  z-index: 2 !important;
   transition: background 0.16s ease, box-shadow 0.16s ease !important;
+}
+#sd_overlay .sd-sec.side-left .sd-node {
+  left: 0.5px !important;
+}
+#sd_overlay .sd-sec.side-right .sd-node {
+  right: 0.5px !important;
 }
 #sd_overlay .sd-sec.open .sd-node,
 #sd_overlay .sd-sec.active .sd-node {
   background: #efb7ca !important;
-  border-color: #f8dce5 !important;
-  box-shadow: 0 0 8px rgba(239, 183, 202, 0.55) !important;
+  border-color: #fdeaf0 !important;
+  box-shadow: 0 0 8px rgba(239, 183, 202, 0.65) !important;
 }
 
+/* Smooth Curved Zig-Zag Elbow Connectors */
+#sd_overlay .sd-elbow {
+  position: relative !important;
+  height: 24px !important;
+  margin: 0 5px !important;
+  pointer-events: none !important;
+}
+#sd_overlay .sd-elbow::before,
+#sd_overlay .sd-elbow::after {
+  content: "" !important;
+  position: absolute !important;
+  width: 50% !important;
+  height: 12.5px !important;
+}
+#sd_overlay .sd-elbow.l2r::before {
+  left: 0 !important;
+  top: 0 !important;
+  border-left: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-bottom: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-bottom-left-radius: 12px !important;
+}
+#sd_overlay .sd-elbow.l2r::after {
+  right: 0 !important;
+  bottom: 0 !important;
+  border-right: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-top: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-top-right-radius: 12px !important;
+}
+#sd_overlay .sd-elbow.r2l::before {
+  right: 0 !important;
+  top: 0 !important;
+  border-right: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-bottom: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-bottom-right-radius: 12px !important;
+}
+#sd_overlay .sd-elbow.r2l::after {
+  left: 0 !important;
+  bottom: 0 !important;
+  border-left: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-top: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-top-left-radius: 12px !important;
+}
+#sd_overlay .sd-tail {
+  position: relative !important;
+  height: 12px !important;
+  margin-left: 5px !important;
+  border-left: 1px solid rgba(239, 183, 202, 0.45) !important;
+  border-bottom: 1px solid rgba(239, 183, 202, 0.35) !important;
+  border-bottom-left-radius: 10px !important;
+  width: 24px !important;
+  pointer-events: none !important;
+}
+
+/* Section Headers (Left & Right Mirrored) */
 #sd_overlay .sd-sec-head {
   display: flex !important;
   align-items: center !important;
-  gap: 9px !important;
+  gap: 8px !important;
   width: 100% !important;
-  padding: 6px 8px 6px 4px !important;
+  padding: 5px 4px !important;
   border: 0 !important;
   border-radius: 12px !important;
   background: transparent !important;
@@ -294,10 +405,13 @@ const STYLE_CSS = `
   text-align: left !important;
   cursor: pointer !important;
 }
+#sd_overlay .sd-sec.side-right .sd-sec-head {
+  text-align: right !important;
+}
 #sd_overlay .sd-num {
   width: 30px !important;
-  height: 26px !important;
-  border-radius: 8px !important;
+  height: 28px !important;
+  border-radius: 9px !important;
   background: #efb7ca !important;
   color: #19121e !important;
   font-size: 11px !important;
@@ -325,8 +439,8 @@ const STYLE_CSS = `
 #sd_overlay .sd-sec-sub {
   font-size: 10px !important;
   font-weight: 600 !important;
-  letter-spacing: 0.03em !important;
-  color: rgba(244, 239, 243, 0.55) !important;
+  letter-spacing: 0.02em !important;
+  color: rgba(244, 239, 243, 0.56) !important;
   white-space: nowrap !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
@@ -338,7 +452,7 @@ const STYLE_CSS = `
   border-radius: 999px !important;
   background: rgba(239, 183, 202, 0.16) !important;
   color: #f4cdd9 !important;
-  border: 1px solid rgba(239, 183, 202, 0.28) !important;
+  border: 1px solid rgba(239, 183, 202, 0.3) !important;
   flex: none !important;
 }
 #sd_overlay .sd-plus {
@@ -346,7 +460,7 @@ const STYLE_CSS = `
   height: 26px !important;
   border-radius: 8px !important;
   background: rgba(255, 255, 255, 0.06) !important;
-  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
   color: #f4eff3 !important;
   display: grid !important;
   place-items: center !important;
@@ -355,9 +469,9 @@ const STYLE_CSS = `
 }
 #sd_overlay .sd-sec.open .sd-plus {
   transform: rotate(45deg) !important;
-  background: rgba(239, 183, 202, 0.18) !important;
-  border-color: rgba(239, 183, 202, 0.4) !important;
-  color: #f8dce5 !important;
+  background: rgba(239, 183, 202, 0.2) !important;
+  border-color: rgba(239, 183, 202, 0.48) !important;
+  color: #fdeaf0 !important;
 }
 
 #sd_overlay .sd-sec-body {
@@ -366,14 +480,14 @@ const STYLE_CSS = `
   gap: 8px !important;
   padding: 10px !important;
   border-radius: 14px !important;
-  background: rgba(28, 25, 36, 0.92) !important;
-  border: 1px solid rgba(255, 255, 255, 0.075) !important;
+  background: rgba(28, 25, 36, 0.94) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
 }
 #sd_overlay .sd-sec.open .sd-sec-body {
   display: flex !important;
 }
 
-/* Reusable Micro Elements */
+/* Micro UI */
 #sd_overlay .sd-row {
   display: flex !important;
   align-items: center !important;
@@ -391,26 +505,35 @@ const STYLE_CSS = `
   font-weight: 800 !important;
   letter-spacing: 0.07em !important;
   text-transform: uppercase !important;
-  color: rgba(244, 239, 243, 0.52) !important;
+  color: rgba(244, 239, 243, 0.54) !important;
 }
 #sd_overlay .sd-sub {
   font-size: 10.5px !important;
   line-height: 1.35 !important;
-  color: rgba(244, 239, 243, 0.58) !important;
+  color: rgba(244, 239, 243, 0.62) !important;
 }
 #sd_overlay .sd-mini-title {
   font-size: 12px !important;
   font-weight: 700 !important;
   color: #faf5f8 !important;
 }
+#sd_overlay .sd-explainer {
+  font-size: 10px !important;
+  line-height: 1.35 !important;
+  color: rgba(244, 212, 223, 0.8) !important;
+  padding: 5px 8px !important;
+  border-radius: 8px !important;
+  background: rgba(239, 183, 202, 0.08) !important;
+  border: 1px solid rgba(239, 183, 202, 0.16) !important;
+}
 
-/* Toggle Switch */
+/* High-Contrast Pastel-Pink Switch */
 #sd_overlay .sd-switch {
-  width: 38px !important;
+  width: 40px !important;
   height: 22px !important;
   border-radius: 999px !important;
-  border: 1px solid rgba(255, 255, 255, 0.14) !important;
-  background: rgba(0, 0, 0, 0.34) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  background: rgba(12, 10, 18, 0.72) !important;
   position: relative !important;
   cursor: pointer !important;
   flex: none !important;
@@ -424,19 +547,19 @@ const STYLE_CSS = `
   width: 16px !important;
   height: 16px !important;
   border-radius: 50% !important;
-  background: rgba(255, 255, 255, 0.6) !important;
+  background: rgba(255, 255, 255, 0.55) !important;
   transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease !important;
 }
 #sd_overlay .sd-switch.on {
-  background: rgba(239, 183, 202, 0.35) !important;
-  border-color: rgba(239, 183, 202, 0.78) !important;
+  background: #efb7ca !important;
+  border-color: #fdeaf0 !important;
 }
 #sd_overlay .sd-switch.on::after {
-  transform: translateX(16px) !important;
-  background: #fff !important;
+  transform: translateX(18px) !important;
+  background: #19121e !important;
 }
 
-/* Pills / Segmented Controls */
+/* Segmented Controls */
 #sd_overlay .sd-seg {
   display: flex !important;
   gap: 4px !important;
@@ -444,11 +567,11 @@ const STYLE_CSS = `
 }
 #sd_overlay .sd-seg-btn {
   flex: 1 1 0 !important;
-  padding: 5px 6px !important;
+  padding: 5px 5px !important;
   border-radius: 8px !important;
-  border: 1px solid rgba(255, 255, 255, 0.09) !important;
-  background: rgba(255, 255, 255, 0.035) !important;
-  color: rgba(244, 239, 243, 0.65) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  color: rgba(244, 239, 243, 0.7) !important;
   font-size: 10.5px !important;
   font-weight: 700 !important;
   cursor: pointer !important;
@@ -464,11 +587,11 @@ const STYLE_CSS = `
 #sd_overlay .sd-clock-box {
   padding: 8px 9px !important;
   border-radius: 10px !important;
-  background: rgba(0, 0, 0, 0.24) !important;
-  border: 1px solid rgba(239, 183, 202, 0.14) !important;
+  background: rgba(0, 0, 0, 0.28) !important;
+  border: 1px solid rgba(239, 183, 202, 0.16) !important;
   display: flex !important;
   flex-direction: column !important;
-  gap: 6px !important;
+  gap: 7px !important;
 }
 #sd_overlay .sd-scene-tag {
   font-size: 9px !important;
@@ -477,36 +600,46 @@ const STYLE_CSS = `
   letter-spacing: 0.05em !important;
   padding: 2px 6px !important;
   border-radius: 6px !important;
-  background: rgba(255, 255, 255, 0.07) !important;
-  color: rgba(244, 239, 243, 0.72) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: rgba(244, 239, 243, 0.78) !important;
+  flex: none !important;
 }
 #sd_overlay .sd-scene-tag.quiet {
-  background: rgba(186, 174, 255, 0.16) !important;
+  background: rgba(186, 174, 255, 0.18) !important;
   color: #dcd5ff !important;
 }
 #sd_overlay .sd-scene-tag.public {
-  background: rgba(239, 183, 202, 0.16) !important;
+  background: rgba(239, 183, 202, 0.18) !important;
   color: #f4cdd9 !important;
+}
+#sd_overlay .sd-beat-grid {
+  display: grid !important;
+  grid-template-columns: 1fr 1fr !important;
+  gap: 5px !important;
 }
 #sd_overlay .sd-pulse-chip {
-  flex: 1 1 0 !important;
-  min-width: 0 !important;
-  padding: 5px 4px !important;
+  padding: 6px 7px !important;
   border-radius: 8px !important;
-  border: 1px solid rgba(255, 255, 255, 0.09) !important;
-  background: rgba(255, 255, 255, 0.03) !important;
-  color: rgba(244, 239, 243, 0.6) !important;
-  font-size: 9.5px !important;
-  font-weight: 700 !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  background: rgba(255, 255, 255, 0.035) !important;
+  color: rgba(244, 239, 243, 0.74) !important;
   cursor: pointer !important;
-  text-align: center !important;
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
+  text-align: left !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 1px !important;
+}
+#sd_overlay .sd-pulse-chip .sd-b-top {
+  font-size: 10.5px !important;
+  font-weight: 800 !important;
+}
+#sd_overlay .sd-pulse-chip .sd-b-sub {
+  font-size: 9px !important;
+  opacity: 0.68 !important;
 }
 #sd_overlay .sd-pulse-chip.next {
-  border-color: rgba(239, 183, 202, 0.5) !important;
-  color: #f4cdd9 !important;
+  border-color: rgba(239, 183, 202, 0.56) !important;
+  color: #f8dce5 !important;
   background: rgba(239, 183, 202, 0.12) !important;
 }
 #sd_overlay .sd-pulse-chip.forced {
@@ -514,14 +647,17 @@ const STYLE_CSS = `
   background: #efb7ca !important;
   color: #19121e !important;
 }
+#sd_overlay .sd-pulse-chip.forced .sd-b-sub {
+  opacity: 0.8 !important;
+}
 
 #sd_overlay .sd-action-btn {
-  padding: 7px 10px !important;
+  padding: 6px 10px !important;
   border-radius: 9px !important;
-  border: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border: 1px solid rgba(239, 183, 202, 0.45) !important;
   background: rgba(239, 183, 202, 0.14) !important;
   color: #f8dce5 !important;
-  font-size: 11px !important;
+  font-size: 10.5px !important;
   font-weight: 800 !important;
   cursor: pointer !important;
   flex: none !important;
@@ -532,9 +668,9 @@ const STYLE_CSS = `
   color: #19121e !important;
 }
 #sd_overlay .sd-ghost-btn {
-  padding: 4px 9px !important;
+  padding: 4px 8px !important;
   border-radius: 999px !important;
-  border: 1px solid rgba(239, 183, 202, 0.34) !important;
+  border: 1px solid rgba(239, 183, 202, 0.36) !important;
   background: rgba(239, 183, 202, 0.1) !important;
   color: #f4cdd9 !important;
   font-size: 10px !important;
@@ -564,7 +700,7 @@ const STYLE_CSS = `
   color: #19121e !important;
 }
 #sd_overlay .sd-cast-chip.offscreen {
-  border-color: rgba(239, 183, 202, 0.45) !important;
+  border-color: rgba(239, 183, 202, 0.48) !important;
   background: rgba(239, 183, 202, 0.12) !important;
   color: #f6d4df !important;
 }
@@ -592,15 +728,15 @@ const STYLE_CSS = `
   flex: none !important;
 }
 
-/* Inputs & Forms */
+/* Forms & Inputs */
 #sd_overlay .sd-form {
   display: none !important;
   flex-direction: column !important;
   gap: 6px !important;
   padding: 8px !important;
   border-radius: 10px !important;
-  background: rgba(0, 0, 0, 0.24) !important;
-  border: 1px dashed rgba(239, 183, 202, 0.3) !important;
+  background: rgba(0, 0, 0, 0.26) !important;
+  border: 1px dashed rgba(239, 183, 202, 0.34) !important;
 }
 #sd_overlay .sd-form.open {
   display: flex !important;
@@ -609,7 +745,7 @@ const STYLE_CSS = `
   width: 100% !important;
   padding: 7px 10px !important;
   border-radius: 9px !important;
-  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
   background: rgba(0, 0, 0, 0.34) !important;
   color: #fff !important;
   font-family: inherit !important;
@@ -617,7 +753,7 @@ const STYLE_CSS = `
   outline: none !important;
 }
 #sd_overlay .sd-input:focus {
-  border-color: rgba(239, 183, 202, 0.65) !important;
+  border-color: rgba(239, 183, 202, 0.72) !important;
 }
 #sd_overlay .sd-icon-inp {
   width: 42px !important;
@@ -634,9 +770,9 @@ const STYLE_CSS = `
 #sd_overlay .sd-dial {
   position: relative !important;
   text-align: left !important;
-  padding: 8px 9px !important;
+  padding: 8px 8px !important;
   border-radius: 10px !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.085) !important;
   background: rgba(255, 255, 255, 0.03) !important;
   color: #f4eff3 !important;
   cursor: pointer !important;
@@ -645,27 +781,27 @@ const STYLE_CSS = `
   gap: 2px !important;
 }
 #sd_overlay .sd-dial.on {
-  background: rgba(239, 183, 202, 0.2) !important;
-  border-color: rgba(239, 183, 202, 0.72) !important;
+  background: rgba(239, 183, 202, 0.22) !important;
+  border-color: rgba(239, 183, 202, 0.78) !important;
 }
 #sd_overlay .sd-dial-top {
   display: flex !important;
   align-items: center !important;
-  gap: 5px !important;
-  font-size: 11px !important;
+  gap: 4px !important;
+  font-size: 10.5px !important;
   font-weight: 700 !important;
   line-height: 1.2 !important;
 }
 #sd_overlay .sd-dial-desc {
-  font-size: 9.5px !important;
-  color: rgba(244, 239, 243, 0.5) !important;
+  font-size: 9px !important;
+  color: rgba(244, 239, 243, 0.54) !important;
   line-height: 1.2 !important;
 }
 #sd_overlay .sd-dial.on .sd-dial-desc {
-  color: #f5cfd9 !important;
+  color: #f8dce5 !important;
 }
 #sd_overlay .sd-dial.is-custom {
-  padding-right: 24px !important;
+  padding-right: 22px !important;
 }
 #sd_overlay .sd-dial.is-custom .sd-dial-desc {
   display: -webkit-box !important;
@@ -682,7 +818,7 @@ const STYLE_CSS = `
   border-radius: 50% !important;
   border: 0 !important;
   background: rgba(255, 255, 255, 0.08) !important;
-  color: rgba(244, 239, 243, 0.6) !important;
+  color: rgba(244, 239, 243, 0.65) !important;
   font-size: 11px !important;
   line-height: 17px !important;
   text-align: center !important;
@@ -699,46 +835,45 @@ const STYLE_CSS = `
   font-size: 10.5px !important;
   font-weight: 600 !important;
   cursor: pointer !important;
-  border: 1px solid rgba(239, 183, 202, 0.4) !important;
+  border: 1px solid rgba(239, 183, 202, 0.42) !important;
   background: rgba(239, 183, 202, 0.14) !important;
   color: #f6d4df !important;
 }
 #sd_overlay .sd-chip.suggest {
-  border-color: rgba(255, 255, 255, 0.11) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
   background: rgba(255, 255, 255, 0.04) !important;
-  color: rgba(244, 239, 243, 0.64) !important;
+  color: rgba(244, 239, 243, 0.66) !important;
 }
 
 /* Preview Toggle */
 #sd_overlay .sd-preview-toggle {
-  margin-left: 18px !important;
+  margin: 6px 0 4px 18px !important;
   border: 0 !important;
   background: transparent !important;
-  color: rgba(239, 183, 202, 0.72) !important;
+  color: rgba(239, 183, 202, 0.78) !important;
   font-size: 10px !important;
   font-weight: 700 !important;
   letter-spacing: 0.04em !important;
   text-transform: uppercase !important;
   cursor: pointer !important;
   align-self: flex-start !important;
-  padding: 2px 0 !important;
 }
 #sd_overlay .sd-preview {
+  margin: 0 0 6px 18px !important;
   padding: 8px 10px !important;
   border-radius: 10px !important;
   background: rgba(0, 0, 0, 0.34) !important;
-  border: 1px dashed rgba(239, 183, 202, 0.28) !important;
+  border: 1px dashed rgba(239, 183, 202, 0.3) !important;
   font-size: 10.5px !important;
   line-height: 1.4 !important;
   color: rgba(244, 212, 223, 0.88) !important;
   white-space: pre-wrap !important;
   word-break: break-word !important;
-  margin-top: 4px !important;
 }
 
 /* Bottom Pastel-Pink Footer Bar */
 #sd_overlay .sd-footer {
-  padding: 8px 12px 12px !important;
+  padding: 0 12px 12px !important;
   flex: none !important;
 }
 #sd_overlay .sd-footer-bar {
@@ -746,29 +881,41 @@ const STYLE_CSS = `
   align-items: center !important;
   justify-content: space-between !important;
   gap: 8px !important;
-  padding: 8px 8px 8px 14px !important;
+  padding: 7px 7px 7px 14px !important;
   border-radius: 14px !important;
   background: #efb7ca !important;
   color: #19121e !important;
 }
-#sd_overlay .sd-footer-txt {
-  font-size: 11px !important;
+#sd_overlay .sd-footer-status {
+  border: 0 !important;
+  background: transparent !important;
+  color: #19121e !important;
+  font-size: 10.5px !important;
   font-weight: 900 !important;
   letter-spacing: 0.04em !important;
   text-transform: uppercase !important;
   white-space: nowrap !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
+  text-align: left !important;
+  flex: 1 1 auto !important;
+  cursor: pointer !important;
+  padding: 4px 0 !important;
 }
 #sd_overlay .sd-footer-btn {
-  width: 32px !important;
-  height: 30px !important;
+  height: 28px !important;
+  padding: 0 10px !important;
   border-radius: 9px !important;
   border: 0 !important;
   background: #1a1522 !important;
   color: #f4dce4 !important;
-  display: grid !important;
-  place-items: center !important;
+  font-size: 9.5px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.05em !important;
+  text-transform: uppercase !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
   cursor: pointer !important;
   flex: none !important;
 }
@@ -779,7 +926,7 @@ const esc = (s) =>
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] || c
   ));
 
-const SEC_KEY = 'sd_open_sections_v2';
+const SEC_KEY = 'sd_open_sections_v3';
 
 export function setup(ctx) {
   document.getElementById('sd_styles')?.remove();
@@ -801,27 +948,12 @@ export function setup(ctx) {
       level: 'light',
       customBans: [],
     },
-    livingWorld: {
-      autoPulse: true,
-      interval: 4,
-      quietGuard: true,
-      includeCast: true,
-      pulseQueue: ['voices', 'contact', 'pivot', 'npc_char'],
-      cast: [],
-    },
-    pulseStatus: {
-      turnCount: 0,
-      interval: 4,
-      turnsLeft: 4,
-      nextKind: 'voices',
-      forcePulse: false,
-      forcedKind: null,
-      lastPulseKind: null,
-      lastSceneMode: 'neutral',
-    },
+    livingWorld: { ...DEFAULT_LIVING_WORLD, pulseQueue: [...DEFAULT_LIVING_WORLD.pulseQueue], cast: [] },
+    pulseStatus: { ...DEFAULT_PULSE_STATUS },
   };
 
   let preview = '';
+  let syncWarning = '';
   let isOpen = false;
   let showNewForm = false;
   let showCastForm = false;
@@ -830,9 +962,7 @@ export function setup(ctx) {
   try {
     const saved = JSON.parse(localStorage.getItem(SEC_KEY) || 'null');
     if (Array.isArray(saved)) {
-      openSections = new Set(
-        saved.filter((x) => x === 'pulse' || x === 'dials' || x === 'antislop'),
-      );
+      openSections = new Set(saved.filter((x) => x === 'pulse' || x === 'dials' || x === 'antislop'));
     }
   } catch {}
 
@@ -840,12 +970,84 @@ export function setup(ctx) {
   let mountRaf = null;
   let mountTimer = null;
   let mountTimer2 = null;
+  let healthInterval = null;
+
+  function recomputeLocalPulseStatus() {
+    const lw = state.livingWorld;
+    const ps = state.pulseStatus;
+    const interval = Math.max(2, Math.min(8, Number(lw.interval) || 4));
+    const turnCount = Math.min(Math.max(0, Number(ps.turnCount) || 0), interval - 1);
+    const turnsLeft = Math.max(1, interval - turnCount);
+    const q = Array.isArray(lw.pulseQueue) && lw.pulseQueue.length
+      ? lw.pulseQueue
+      : DEFAULT_LIVING_WORLD.pulseQueue;
+    const nextKind = ps.forcePulse && ps.forcedKind ? ps.forcedKind : q.includes(ps.nextKind) ? ps.nextKind : q[0];
+
+    state.pulseStatus = {
+      ...ps,
+      interval,
+      turnCount,
+      turnsLeft,
+      nextKind,
+    };
+  }
+
+  function mergeIncomingState(incoming) {
+    if (!incoming || typeof incoming !== 'object') return;
+    const hasLivingWorld = incoming.livingWorld && typeof incoming.livingWorld === 'object';
+    const hasPulseStatus = incoming.pulseStatus && typeof incoming.pulseStatus === 'object';
+
+    if (!hasLivingWorld || !hasPulseStatus) {
+      syncWarning =
+        'Old backend still active in memory — upload the new dist/backend.js and reload/restart Silent Director in Lumiverse.';
+    } else if (incoming.backendVersion && incoming.backendVersion !== EXPECTED_BACKEND) {
+      syncWarning =
+        `Backend v${incoming.backendVersion} is running (expected v${EXPECTED_BACKEND}). Reload/restart Lumiverse to apply the update.`;
+    } else {
+      syncWarning = '';
+    }
+
+    state = {
+      activeDials: Array.isArray(incoming.activeDials) ? incoming.activeDials : state.activeDials,
+      whisper: typeof incoming.whisper === 'string' ? incoming.whisper : state.whisper,
+      sticky: typeof incoming.sticky === 'boolean' ? incoming.sticky : state.sticky,
+      customDials: Array.isArray(incoming.customDials) ? incoming.customDials : state.customDials,
+      antiSlop: incoming.antiSlop && typeof incoming.antiSlop === 'object'
+        ? {
+            enabled: Boolean(incoming.antiSlop.enabled),
+            level: incoming.antiSlop.level === 'strict' || incoming.antiSlop.level === 'custom'
+              ? incoming.antiSlop.level
+              : 'light',
+            customBans: Array.isArray(incoming.antiSlop.customBans) ? incoming.antiSlop.customBans : [],
+          }
+        : state.antiSlop,
+      livingWorld: hasLivingWorld
+        ? {
+            autoPulse: typeof incoming.livingWorld.autoPulse === 'boolean' ? incoming.livingWorld.autoPulse : true,
+            interval: Number(incoming.livingWorld.interval) || 4,
+            quietGuard: typeof incoming.livingWorld.quietGuard === 'boolean' ? incoming.livingWorld.quietGuard : true,
+            includeCast: typeof incoming.livingWorld.includeCast === 'boolean' ? incoming.livingWorld.includeCast : true,
+            pulseQueue: Array.isArray(incoming.livingWorld.pulseQueue) && incoming.livingWorld.pulseQueue.length
+              ? incoming.livingWorld.pulseQueue
+              : [...DEFAULT_LIVING_WORLD.pulseQueue],
+            cast: Array.isArray(incoming.livingWorld.cast) ? incoming.livingWorld.cast : [],
+          }
+        : state.livingWorld,
+      pulseStatus: hasPulseStatus
+        ? {
+            ...DEFAULT_PULSE_STATUS,
+            ...incoming.pulseStatus,
+          }
+        : state.pulseStatus,
+    };
+    recomputeLocalPulseStatus();
+  }
 
   const unsubBackend = ctx.onBackendMessage((msg) => {
     if (!msg) return;
     if (msg.type === 'sd_state_push' && msg.state) {
-      state = msg.state;
-      preview = typeof msg.preview === 'string' ? msg.preview : '';
+      mergeIncomingState(msg.state);
+      if (typeof msg.preview === 'string') preview = msg.preview;
       syncAll();
       return;
     }
@@ -857,7 +1059,7 @@ export function setup(ctx) {
     else entry.reject(new Error(msg.error || 'Request failed'));
   });
 
-  function rpc(type, payload = {}, timeoutMs = 12000) {
+  function rpc(type, payload = {}, timeoutMs = 4500) {
     const reqId = `sd_${Date.now()}_${++seq}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -868,12 +1070,26 @@ export function setup(ctx) {
         resolve: (v) => { clearTimeout(timer); resolve(v); },
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
-      ctx.sendToBackend({ type, reqId, ...payload });
+      try {
+        ctx.sendToBackend({ type, reqId, ...payload });
+      } catch (err) {
+        clearTimeout(timer);
+        pending.delete(reqId);
+        reject(err);
+      }
     });
   }
 
-  // ---------- Top-Bar Button Element (Chat Header ONLY) ----------
-  document.getElementById('sd_topbar_btn')?.remove();
+  function handleRpcError(type, err) {
+    const isTimeout = /Timeout/i.test(String(err && err.message));
+    syncWarning = isTimeout
+      ? `Backend didn't reply to "${type}". Make sure dist/backend.js v${EXPECTED_BACKEND} is uploaded and reload/restart Silent Director in Lumiverse.`
+      : `Sync error (${type}): ${err && err.message ? err.message : String(err)}`;
+    syncWarnUI();
+  }
+
+  // ---------- Chat Top-Bar Button (Chat ONLY, strictly gated) ----------
+  document.querySelectorAll('#sd_topbar_btn').forEach((el) => el.remove());
   const topBtn = document.createElement('button');
   topBtn.id = 'sd_topbar_btn';
   topBtn.type = 'button';
@@ -888,48 +1104,78 @@ export function setup(ctx) {
     else openSheet();
   });
 
-  // Check optional native header action API first, otherwise smart DOM mount
-  let nativeHeaderAction = null;
-  let unsubNativeClick = null;
-  const nativeRegister = ctx.ui && (ctx.ui.registerChatHeaderAction || ctx.ui.registerHeaderAction);
-  if (typeof nativeRegister === 'function') {
-    try {
-      nativeHeaderAction = nativeRegister({
-        id: 'silent_director',
-        label: 'Silent Director',
-        iconSvg: TOPBAR_ICON_SVG,
-        enabled: true,
-      });
-      const unsub = nativeHeaderAction?.onClick?.(() => (isOpen ? closeSheet() : openSheet()));
-      if (typeof unsub === 'function') unsubNativeClick = unsub;
-    } catch {
-      nativeHeaderAction = null;
+  function isElementActuallyVisible(el) {
+    if (!el || !el.isConnected) return false;
+    let cur = el;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur.hasAttribute('hidden') || cur.getAttribute('aria-hidden') === 'true') return false;
+      const cs = window.getComputedStyle(cur);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.08) {
+        return false;
+      }
+      cur = cur.parentElement;
     }
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
   }
 
-  function isChatLikePage() {
-    const route = `${location.pathname}${location.hash}`;
-    if (/\/(?:chat|conversation|messages|session|thread)\b/i.test(route)) return true;
-
-    const inputs = document.querySelectorAll('textarea, [contenteditable="true"], input[type="text"]');
+  function findActiveChatComposer() {
+    const inputs = document.querySelectorAll('textarea, [contenteditable="true"]');
+    let best = null;
     for (let i = 0; i < inputs.length; i++) {
       const el = inputs[i];
-      if (el.closest('#sd_overlay')) continue;
+      if (el.closest('#sd_overlay') || el.closest('#sd_topbar_btn')) continue;
+      if (el.closest('[role="search"]')) continue;
+      if (el.getAttribute('type') === 'search') continue;
+
       const r = el.getBoundingClientRect();
-      if (r.width >= 120 && r.height >= 24 && r.bottom > window.innerHeight * 0.58) {
-        const st = window.getComputedStyle(el);
-        if (st.visibility !== 'hidden' && st.display !== 'none') return true;
+      if (r.width < 110 || r.height < 22) continue;
+      if (r.bottom < window.innerHeight * 0.56 || r.top > window.innerHeight - 6) continue;
+      if (!isElementActuallyVisible(el)) continue;
+
+      // Require a real chat composer container with at least 2 nearby controls (e.g. send + attach/toolbar)
+      let container = el.parentElement;
+      let hasComposerButtons = false;
+      for (let depth = 0; depth < 4 && container && container !== document.body; depth++) {
+        const cr = container.getBoundingClientRect();
+        if (cr.height > window.innerHeight * 0.42) break;
+        const btns = container.querySelectorAll('button, [role="button"]');
+        if (btns.length >= 2) {
+          hasComposerButtons = true;
+          break;
+        }
+        container = container.parentElement;
+      }
+      if (!hasComposerButtons) continue;
+
+      // When dropdown is closed, ensure no tab/drawer/modal is covering the composer!
+      if (!isOpen && typeof document.elementFromPoint === 'function') {
+        const cx = Math.round(Math.max(4, Math.min(window.innerWidth - 4, r.left + r.width * 0.5)));
+        const cy = Math.round(Math.max(4, Math.min(window.innerHeight - 4, r.top + Math.min(r.height * 0.5, 22))));
+        const hit = document.elementFromPoint(cx, cy);
+        if (hit && !hit.closest('#sd_overlay') && !hit.closest('#sd_topbar_btn')) {
+          if (hit !== el && !el.contains(hit) && (!container || !container.contains(hit))) {
+            continue;
+          }
+        }
+      }
+
+      if (!best || r.bottom > best.rect.bottom) {
+        best = { el, rect: r, container };
       }
     }
-    return false;
+    return best;
+  }
+
+  function hideTopBtn() {
+    if (isOpen) closeSheet();
+    if (topBtn.isConnected) topBtn.remove();
   }
 
   function mountIntoTopBar() {
-    if (nativeHeaderAction) return;
-
-    if (!isChatLikePage()) {
-      if (isOpen) closeSheet();
-      topBtn.remove();
+    const composer = findActiveChatComposer();
+    if (!composer) {
+      hideTopBtn();
       return;
     }
 
@@ -939,6 +1185,8 @@ export function setup(ctx) {
     for (let i = 0; i < nodes.length; i++) {
       const el = nodes[i];
       if (el === topBtn || el.closest('#sd_overlay') || el.closest('#sd_topbar_btn')) continue;
+      if (composer.container && composer.container.contains(el)) continue;
+
       const r = el.getBoundingClientRect();
       if (r.width < 20 || r.width > 58 || r.height < 20 || r.height > 58) continue;
       if (r.top < -4 || r.top > 68 || r.bottom < 18 || r.bottom > 112) continue;
@@ -946,18 +1194,25 @@ export function setup(ctx) {
 
       const hasIcon = Boolean(el.querySelector('svg, img')) || (el.textContent || '').trim().length <= 2;
       if (!hasIcon) continue;
+      if (!isElementActuallyVisible(el)) continue;
 
-      const cs = window.getComputedStyle(el);
-      if (cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity || '1') <= 0.1) continue;
+      if (!isOpen && typeof document.elementFromPoint === 'function') {
+        const hx = Math.round(Math.max(2, Math.min(window.innerWidth - 2, (r.left + r.right) / 2)));
+        const hy = Math.round(Math.max(2, Math.min(window.innerHeight - 2, (r.top + r.bottom) / 2)));
+        const hit = document.elementFromPoint(hx, hy);
+        if (hit && hit !== el && !el.contains(hit) && !hit.contains(el) && !hit.closest('#sd_overlay')) {
+          continue;
+        }
+      }
 
       candidates.push({ el, rect: r, cy: (r.top + r.bottom) / 2 });
     }
 
     if (!candidates.length) {
+      hideTopBtn();
       return;
     }
 
-    // Group candidates into horizontal top-bar rows
     const rows = [];
     for (const c of candidates) {
       let row = rows.find((grp) => Math.abs(grp[0].cy - c.cy) <= 14);
@@ -968,16 +1223,15 @@ export function setup(ctx) {
       row.push(c);
     }
 
-    // Prefer top-most row with at least 2 right-side icons
     rows.sort((a, b) => {
-      const aHasMulti = a.length >= 2 ? 0 : 1;
-      const bHasMulti = b.length >= 2 ? 0 : 1;
-      if (aHasMulti !== bHasMulti) return aHasMulti - bHasMulti;
+      const aMulti = a.length >= 2 ? 0 : 1;
+      const bMulti = b.length >= 2 ? 0 : 1;
+      if (aMulti !== bMulti) return aMulti - bMulti;
       return Math.min(...a.map((x) => x.rect.top)) - Math.min(...b.map((x) => x.rect.top));
     });
 
     const chosenRow = rows[0];
-    chosenRow.sort((a, b) => b.rect.right - a.rect.right); // right-to-left
+    chosenRow.sort((a, b) => b.rect.right - a.rect.right);
 
     const cluster = [chosenRow[0]];
     for (let i = 1; i < chosenRow.length; i++) {
@@ -990,21 +1244,24 @@ export function setup(ctx) {
       }
     }
 
+    // Require at least 2 right-side header icons so we don't latch onto single-icon modals/tabs
+    if (cluster.length < 2) {
+      hideTopBtn();
+      return;
+    }
+
     const leftmost = cluster[cluster.length - 1];
 
-    // Walk up if native icons are individually wrapped so we insert at the shared row level
     let insertBeforeEl = leftmost.el;
-    if (cluster.length >= 2) {
-      let cur = leftmost.el;
-      while (cur && cur.parentElement && cur.parentElement !== document.body) {
-        const parentEl = cur.parentElement;
-        const sharesNeighbor = cluster.some((c) => c.el !== leftmost.el && parentEl.contains(c.el));
-        if (sharesNeighbor) {
-          insertBeforeEl = cur;
-          break;
-        }
-        cur = parentEl;
+    let cur = leftmost.el;
+    while (cur && cur.parentElement && cur.parentElement !== document.body) {
+      const parentEl = cur.parentElement;
+      const sharesNeighbor = cluster.some((c) => c.el !== leftmost.el && parentEl.contains(c.el));
+      if (sharesNeighbor) {
+        insertBeforeEl = cur;
+        break;
       }
+      cur = parentEl;
     }
 
     const parent = insertBeforeEl.parentElement;
@@ -1053,16 +1310,26 @@ export function setup(ctx) {
   const observer = new MutationObserver((records) => {
     for (let i = 0; i < records.length; i++) {
       const target = records[i].target;
-      if (target && (target === topBtn || topBtn.contains(target) || (target instanceof Element && target.closest('#sd_overlay')))) {
+      if (
+        target &&
+        (target === topBtn ||
+          topBtn.contains(target) ||
+          (target instanceof Element && target.closest('#sd_overlay')))
+      ) {
         continue;
       }
       scheduleMount();
       break;
     }
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'data-state'],
+  });
 
-  // ---------- Dropdown Shell ----------
+  // ---------- Zig-Zag Circuit Dropdown Shell ----------
   document.getElementById('sd_overlay')?.remove();
   const overlay = document.createElement('div');
   overlay.id = 'sd_overlay';
@@ -1076,27 +1343,33 @@ export function setup(ctx) {
         <button type="button" class="sd-close" data-act="close" title="Close">${CLOSE_SVG}</button>
       </div>
 
-      <div class="sd-scroll">
-        <div class="sd-rail">
-          <!-- 01: WORLD PULSE -->
-          <div class="sd-sec" id="sd_sec_pulse">
+      <div class="sd-warn" id="sd_warn"></div>
+
+      <div class="sd-scroll" id="sd_scroll">
+        <div class="sd-zigzag">
+          <!-- 01: WORLD PULSE (LEFT) -->
+          <div class="sd-sec side-left first" id="sd_sec_pulse">
             <i class="sd-node"></i>
             <button type="button" class="sd-sec-head" data-sec="pulse">
               <span class="sd-num">01</span>
               <span class="sd-sec-titles">
                 <span class="sd-sec-title">World Pulse</span>
-                <span class="sd-sec-sub" id="sd_pulse_sub">auto-pulse · scene cast</span>
+                <span class="sd-sec-sub" id="sd_pulse_sub">keeps the world alive automatically</span>
               </span>
-              <span class="sd-sec-pill" id="sd_pulse_pill">ON</span>
+              <span class="sd-sec-pill" id="sd_pulse_pill">0/4</span>
               <span class="sd-plus">${PLUS_SVG}</span>
             </button>
             <div class="sd-sec-body">
+              <div class="sd-explainer">
+                Slips 1 short background event into the chat every few replies so it isn't stuck as just you + {{char}} (still 1 API call).
+              </div>
+
               <div class="sd-row">
                 <div>
-                  <div class="sd-mini-title">Auto-Pulse Clock</div>
-                  <div class="sd-sub">Spontaneous beats with 0 extra API calls.</div>
+                  <div class="sd-mini-title">Auto Background Beats</div>
+                  <div class="sd-sub">Turns on the automatic reply counter below.</div>
                 </div>
-                <button type="button" class="sd-switch" id="sd_auto_switch" data-act="toggleAutoPulse" aria-label="Toggle Auto-Pulse"></button>
+                <button type="button" class="sd-switch" id="sd_auto_switch" data-act="toggleAutoPulse" aria-label="Toggle Auto Background Beats"></button>
               </div>
 
               <div class="sd-row">
@@ -1104,48 +1377,53 @@ export function setup(ctx) {
                 <div class="sd-seg" id="sd_interval_seg">
                   ${[2, 3, 4, 5, 6].map((n) => `<button type="button" class="sd-seg-btn" data-interval="${n}">${n}</button>`).join('')}
                 </div>
-                <span class="sd-label" style="flex:none;">turns</span>
+                <span class="sd-label" style="flex:none;">replies</span>
               </div>
 
               <div class="sd-row">
                 <div>
-                  <div class="sd-mini-title" style="font-size:11px;">Quiet Scene Guard</div>
-                  <div class="sd-sub">Softens crowds into hall/phone cues in bedroom scenes.</div>
+                  <div class="sd-mini-title" style="font-size:11px;">Bedroom / Quiet Mode</div>
+                  <div class="sd-sub">Keeps crowds out of private scenes (uses hall/phone cues).</div>
                 </div>
-                <button type="button" class="sd-switch" id="sd_quiet_switch" data-act="toggleQuietGuard" aria-label="Toggle Quiet Scene Guard"></button>
+                <button type="button" class="sd-switch" id="sd_quiet_switch" data-act="toggleQuietGuard" aria-label="Toggle Bedroom Quiet Mode"></button>
               </div>
 
               <div class="sd-clock-box">
                 <div class="sd-row">
-                  <span class="sd-sub" id="sd_clock_txt" style="color:#f4eff3 !important;font-weight:700;">Next: Voices in 4</span>
+                  <span class="sd-sub" id="sd_clock_txt" style="color:#f8f2f5 !important;font-weight:700;">Next: Voices in 4 replies</span>
                   <span class="sd-scene-tag" id="sd_scene_tag">Neutral</span>
                 </div>
-                <div class="sd-row" style="gap:4px;">
-                  ${PULSE_META.map((p) => `<button type="button" class="sd-pulse-chip" data-force-kind="${p.id}" title="Queue ${esc(p.label)} for next reply">${esc(p.short)}</button>`).join('')}
+                <div class="sd-beat-grid">
+                  ${PULSE_META.map((p) => `
+                    <button type="button" class="sd-pulse-chip" data-force-kind="${p.id}" title="Queue ${esc(p.label)} for your next reply">
+                      <span class="sd-b-top">${esc(p.short)}</span>
+                      <span class="sd-b-sub">${esc(p.hint)}</span>
+                    </button>
+                  `).join('')}
                 </div>
                 <div class="sd-row">
-                  <span class="sd-sub" style="font-size:9.5px;">Tap a beat to queue it next.</span>
-                  <button type="button" class="sd-action-btn" id="sd_force_btn" data-act="forcePulse">Pulse Next</button>
+                  <span class="sd-sub" style="font-size:9.5px;">Tap a card above to force it next reply.</span>
+                  <button type="button" class="sd-action-btn" id="sd_force_btn" data-act="forcePulse">Queue Next</button>
                 </div>
               </div>
 
               <div style="display:flex;flex-direction:column;gap:6px;margin-top:2px;">
                 <div class="sd-row">
-                  <span class="sd-label">Mini Scene Cast</span>
+                  <span class="sd-label">Recurring NPCs</span>
                   <div style="display:flex;align-items:center;gap:6px;">
                     <button type="button" class="sd-ghost-btn" id="sd_cast_include_btn" data-act="toggleIncludeCast">Roster: On</button>
-                    <button type="button" class="sd-ghost-btn" id="sd_cast_toggle_btn" data-act="toggleCastForm">+ Cast</button>
+                    <button type="button" class="sd-ghost-btn" id="sd_cast_toggle_btn" data-act="toggleCastForm">+ Add</button>
                   </div>
                 </div>
                 <div class="sd-form" id="sd_cast_form">
                   <div class="sd-row" style="gap:5px;">
-                    <input type="text" class="sd-input" id="sd_cast_name" maxlength="28" placeholder="Name (e.g. Soap, Reina)" style="flex:1;" />
+                    <input type="text" class="sd-input" id="sd_cast_name" maxlength="28" placeholder="Name (e.g. Soap, Price)" style="flex:1;" />
                     <select class="sd-input" id="sd_cast_status" style="width:102px;flex:none;padding:7px 6px;">
                       <option value="offscreen">Off-Screen</option>
                       <option value="active">In Play</option>
                     </select>
                   </div>
-                  <input type="text" class="sd-input" id="sd_cast_tie" maxlength="120" placeholder="Tie/vibe to {{char}} (e.g. dry coworker, ribs them)" />
+                  <input type="text" class="sd-input" id="sd_cast_tie" maxlength="120" placeholder="Relationship / vibe (e.g. dry coworker, ribs them)" />
                   <div class="sd-row" style="gap:5px;">
                     <button type="button" class="sd-action-btn on" style="flex:1;" data-act="saveCast">Save NPC</button>
                     <button type="button" class="sd-ghost-btn" data-act="toggleCastForm">Cancel</button>
@@ -1156,20 +1434,22 @@ export function setup(ctx) {
             </div>
           </div>
 
-          <!-- 02: DIRECTOR DIALS -->
-          <div class="sd-sec" id="sd_sec_dials">
+          <div class="sd-elbow l2r"></div>
+
+          <!-- 02: DIRECTOR DIALS (RIGHT — ZIG-ZAG) -->
+          <div class="sd-sec side-right" id="sd_sec_dials">
             <i class="sd-node"></i>
             <button type="button" class="sd-sec-head" data-sec="dials">
-              <span class="sd-num">02</span>
+              <span class="sd-plus">${PLUS_SVG}</span>
+              <span class="sd-sec-pill" id="sd_dials_pill" style="display:none;">0</span>
               <span class="sd-sec-titles">
                 <span class="sd-sec-title">Director Dials</span>
                 <span class="sd-sec-sub">world · pacing · templates · whisper</span>
               </span>
-              <span class="sd-sec-pill" id="sd_dials_pill" style="display:none;">0</span>
-              <span class="sd-plus">${PLUS_SVG}</span>
+              <span class="sd-num">02</span>
             </button>
             <div class="sd-sec-body">
-              <span class="sd-label">Living World (Manual)</span>
+              <span class="sd-label">Living World (One-Turn)</span>
               <div class="sd-grid">
                 ${WORLD_DIALS.map((d) => `
                   <button type="button" class="sd-dial" data-dial="${d.id}">
@@ -1219,8 +1499,10 @@ export function setup(ctx) {
             </div>
           </div>
 
-          <!-- 03: ANTI-SLOP SHIELD -->
-          <div class="sd-sec" id="sd_sec_antislop">
+          <div class="sd-elbow r2l"></div>
+
+          <!-- 03: ANTI-SLOP SHIELD (LEFT — ZIG-ZAG) -->
+          <div class="sd-sec side-left" id="sd_sec_antislop">
             <i class="sd-node"></i>
             <button type="button" class="sd-sec-head" data-sec="antislop">
               <span class="sd-num">03</span>
@@ -1260,15 +1542,16 @@ export function setup(ctx) {
             </div>
           </div>
 
-          <button type="button" class="sd-preview-toggle" id="sd_preview_toggle" data-act="togglePreview">Show Prompt Preview</button>
+          <button type="button" class="sd-preview-toggle" id="sd_preview_toggle" data-act="togglePreview" style="display:none;">Show Prompt Preview</button>
           <div class="sd-preview" id="sd_preview" style="display:none;"></div>
+          <div class="sd-tail"></div>
         </div>
       </div>
 
       <div class="sd-footer">
         <div class="sd-footer-bar">
-          <span class="sd-footer-txt" id="sd_footer_txt">IDLE · AUTO-PULSE ON</span>
-          <button type="button" class="sd-footer-btn" id="sd_footer_btn" data-act="footerAction" title="Close">${UP_SVG}</button>
+          <button type="button" class="sd-footer-status" id="sd_footer_status" data-act="footerJump">BEAT 0/4 · VOICES</button>
+          <button type="button" class="sd-footer-btn" id="sd_footer_btn" data-act="footerAction">HIDE ↑</button>
         </div>
       </div>
     </div>
@@ -1276,6 +1559,7 @@ export function setup(ctx) {
   document.body.appendChild(overlay);
 
   const dropdownEl = overlay.querySelector('#sd_dropdown');
+  const warnEl = overlay.querySelector('#sd_warn');
   const secPulseEl = overlay.querySelector('#sd_sec_pulse');
   const secDialsEl = overlay.querySelector('#sd_sec_dials');
   const secSlopEl = overlay.querySelector('#sd_sec_antislop');
@@ -1314,7 +1598,7 @@ export function setup(ctx) {
 
   const previewToggleEl = overlay.querySelector('#sd_preview_toggle');
   const previewEl = overlay.querySelector('#sd_preview');
-  const footerTxtEl = overlay.querySelector('#sd_footer_txt');
+  const footerStatusEl = overlay.querySelector('#sd_footer_status');
   const footerBtnEl = overlay.querySelector('#sd_footer_btn');
 
   function placeDropdown() {
@@ -1336,6 +1620,16 @@ export function setup(ctx) {
     return state.activeDials.length + (state.whisper.trim() ? 1 : 0);
   }
 
+  function syncWarnUI() {
+    if (syncWarning) {
+      warnEl.textContent = syncWarning;
+      warnEl.classList.add('show');
+    } else {
+      warnEl.textContent = '';
+      warnEl.classList.remove('show');
+    }
+  }
+
   function syncTopBarBadge() {
     const n = armedCount();
     const ps = state.pulseStatus;
@@ -1352,15 +1646,6 @@ export function setup(ctx) {
     topBtn.innerHTML = `${TOPBAR_ICON_SVG}${badgeHtml}`;
     topBtn.classList.toggle('open', isOpen);
     topBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-
-    if (nativeHeaderAction?.setLabel) {
-      const tags = [];
-      if (n > 0) tags.push(`${n} armed`);
-      if (ps.forcePulse) tags.push('Pulse queued');
-      else if (state.livingWorld.autoPulse) tags.push(`Pulse ${ps.turnCount}/${ps.interval}`);
-      if (state.antiSlop.enabled) tags.push('Shield ON');
-      nativeHeaderAction.setLabel(tags.length ? `Silent Director (${tags.join(' · ')})` : 'Silent Director');
-    }
   }
 
   function syncSectionsUI() {
@@ -1380,7 +1665,10 @@ export function setup(ctx) {
     quietSwitchEl.classList.toggle('on', lw.quietGuard);
 
     pulsePillEl.textContent = ps.forcePulse ? 'NEXT!' : lw.autoPulse ? `${ps.turnCount}/${lw.interval}` : 'OFF';
-    pulseSubEl.textContent = `${lw.cast.filter((m) => m.status !== 'muted').length} cast · every ${lw.interval} turns`;
+    const castActive = lw.cast.filter((m) => m.status !== 'muted').length;
+    pulseSubEl.textContent = lw.autoPulse
+      ? `${castActive} NPC · every ${lw.interval} replies`
+      : 'auto beats paused';
 
     overlay.querySelectorAll('[data-interval]').forEach((b) => {
       b.classList.toggle('on', Number(b.dataset.interval) === lw.interval);
@@ -1388,29 +1676,31 @@ export function setup(ctx) {
 
     const nextLabel = PULSE_NAME[ps.nextKind] || 'Voices';
     clockTxtEl.textContent = ps.forcePulse
-      ? `Queued now: ${nextLabel}`
+      ? `Queued next reply: ${nextLabel}`
       : lw.autoPulse
         ? `Next: ${nextLabel} in ${ps.turnsLeft} ${ps.turnsLeft === 1 ? 'reply' : 'replies'}`
-        : 'Auto-Pulse paused';
+        : 'Auto beats off — tap a card to queue manually';
 
-    sceneTagEl.textContent = ps.lastSceneMode === 'quiet' ? 'Quiet Guard' : ps.lastSceneMode === 'public' ? 'Public' : 'Neutral';
+    sceneTagEl.textContent =
+      ps.lastSceneMode === 'quiet' ? 'Quiet Mode' : ps.lastSceneMode === 'public' ? 'Public' : 'Neutral';
     sceneTagEl.className = `sd-scene-tag${ps.lastSceneMode === 'quiet' ? ' quiet' : ps.lastSceneMode === 'public' ? ' public' : ''}`;
 
     overlay.querySelectorAll('[data-force-kind]').forEach((b) => {
       const k = b.dataset.forceKind;
-      b.classList.toggle('forced', ps.forcePulse && (ps.forcedKind || ps.nextKind) === k);
+      const isForced = ps.forcePulse && (ps.forcedKind || ps.nextKind) === k;
+      b.classList.toggle('forced', isForced);
       b.classList.toggle('next', !ps.forcePulse && lw.autoPulse && ps.nextKind === k);
     });
 
     forceBtnEl.classList.toggle('on', ps.forcePulse);
-    forceBtnEl.textContent = ps.forcePulse ? 'Queued ✓' : 'Pulse Next';
+    forceBtnEl.textContent = ps.forcePulse ? 'Queued ✓' : 'Queue Next';
 
     castIncludeBtn.textContent = lw.includeCast ? 'Roster: On' : 'Roster: Off';
-    castToggleBtn.textContent = showCastForm ? 'Close' : '+ Cast';
+    castToggleBtn.textContent = showCastForm ? 'Close' : '+ Add';
     castFormEl.classList.toggle('open', showCastForm);
 
     if (!lw.cast.length) {
-      castChipsEl.innerHTML = `<span class="sd-sub">No recurring NPCs yet. Tap <b>+ Cast</b> to pin friends, regulars, or coworkers.</span>`;
+      castChipsEl.innerHTML = `<span class="sd-sub">No NPCs pinned yet. Tap <b>+ Add</b> so replies bring in friends/coworkers instead of only random strangers.</span>`;
     } else {
       castChipsEl.innerHTML = lw.cast
         .map((m) => {
@@ -1438,18 +1728,19 @@ export function setup(ctx) {
     const customs = Array.isArray(state.customDials) ? state.customDials : [];
     customGridEl.style.display = customs.length ? 'grid' : 'none';
     customGridEl.innerHTML = customs
-      .map((d) => `
+      .map(
+        (d) => `
         <div class="sd-dial is-custom${state.activeDials.includes(d.id) ? ' on' : ''}" role="button" tabindex="0" data-dial="${esc(d.id)}">
           <button type="button" class="sd-dial-del" data-del-custom="${esc(d.id)}" title="Delete template">×</button>
           <span class="sd-dial-top"><span>${esc(d.icon || '✨')}</span><span>${esc(d.label)}</span></span>
           <span class="sd-dial-desc">${esc(d.instruction)}</span>
         </div>
-      `)
+      `,
+      )
       .join('');
 
     overlay.querySelectorAll('[data-dial]').forEach((b) => {
-      const id = b.dataset.dial;
-      b.classList.toggle('on', state.activeDials.includes(id));
+      b.classList.toggle('on', state.activeDials.includes(b.dataset.dial));
     });
     overlay.querySelectorAll('[data-mode]').forEach((b) => {
       b.classList.toggle('on', b.dataset.mode === (state.sticky ? 'sticky' : 'once'));
@@ -1501,21 +1792,27 @@ export function setup(ctx) {
     previewEl.textContent = preview;
 
     const n = armedCount();
+    const lw = state.livingWorld;
     const ps = state.pulseStatus;
     const parts = [];
-    if (n > 0) parts.push(`ARMED: ${n}${state.sticky ? ' LOCK' : ''}`);
-    if (ps.forcePulse) parts.push('PULSE QUEUED');
-    else if (state.livingWorld.autoPulse) parts.push(`PULSE ${ps.turnCount}/${ps.interval}`);
-    else parts.push('PULSE OFF');
-    if (state.antiSlop.enabled) parts.push('SHIELD ON');
+    if (n > 0) parts.push(`${n} ARMED${state.sticky ? ' LOCK' : ''}`);
+    if (ps.forcePulse) {
+      parts.push(`QUEUED: ${(PULSE_NAME[ps.nextKind] || 'VOICES').toUpperCase()}`);
+    } else if (lw.autoPulse) {
+      parts.push(`BEAT ${ps.turnCount}/${lw.interval} · ${(PULSE_NAME[ps.nextKind] || 'VOICES').toUpperCase()}`);
+    } else {
+      parts.push('BEATS OFF');
+    }
+    if (state.antiSlop.enabled) parts.push('SHIELD');
 
-    footerTxtEl.textContent = parts.join(' · ');
+    footerStatusEl.textContent = parts.join(' · ');
     const canClear = n > 0 || ps.forcePulse;
-    footerBtnEl.innerHTML = canClear ? RESET_SVG : UP_SVG;
-    footerBtnEl.title = canClear ? 'Clear armed dials & queued pulse' : 'Close dropdown';
+    footerBtnEl.textContent = canClear ? 'CLEAR ↺' : 'HIDE ↑';
+    footerBtnEl.title = canClear ? 'Clear armed dials & queued beat' : 'Close dropdown';
   }
 
   function syncAll() {
+    syncWarnUI();
     syncTopBarBadge();
     syncSectionsUI();
     syncPulseUI();
@@ -1525,8 +1822,8 @@ export function setup(ctx) {
   }
 
   function applyStateResponse(res) {
-    if (res?.state) state = res.state;
-    preview = typeof res?.preview === 'string' ? res.preview : '';
+    if (res && res.state) mergeIncomingState(res.state);
+    if (res && typeof res.preview === 'string') preview = res.preview;
     syncAll();
   }
 
@@ -1541,18 +1838,42 @@ export function setup(ctx) {
       });
       applyStateResponse(res);
     } catch (err) {
-      console.warn('[Silent Director] Dials sync failed:', err);
+      handleRpcError('sd_set_dials', err);
     }
   }
 
   async function pushLivingWorld(patch) {
     state.livingWorld = { ...state.livingWorld, ...patch };
+    recomputeLocalPulseStatus();
     syncAll();
     try {
       const res = await rpc('sd_set_living_world', { livingWorld: state.livingWorld });
       applyStateResponse(res);
     } catch (err) {
-      console.warn('[Silent Director] World sync failed:', err);
+      handleRpcError('sd_set_living_world', err);
+    }
+  }
+
+  async function pushForcePulse(kind) {
+    const reqKind = kind || null;
+    const ps = state.pulseStatus;
+    if (ps.forcePulse && (ps.forcedKind || null) === reqKind) {
+      state.pulseStatus = { ...ps, forcePulse: false, forcedKind: null };
+    } else {
+      state.pulseStatus = {
+        ...ps,
+        forcePulse: true,
+        forcedKind: reqKind,
+        nextKind: reqKind || ps.nextKind,
+      };
+    }
+    recomputeLocalPulseStatus();
+    syncAll();
+    try {
+      const res = await rpc('sd_force_pulse', reqKind ? { kind: reqKind } : {});
+      applyStateResponse(res);
+    } catch (err) {
+      handleRpcError('sd_force_pulse', err);
     }
   }
 
@@ -1563,7 +1884,7 @@ export function setup(ctx) {
       const res = await rpc('sd_set_antislop', { antiSlop: state.antiSlop });
       applyStateResponse(res);
     } catch (err) {
-      console.warn('[Silent Director] Anti-Slop sync failed:', err);
+      handleRpcError('sd_set_antislop', err);
     }
   }
 
@@ -1572,7 +1893,7 @@ export function setup(ctx) {
     placeDropdown();
     overlay.classList.add('open');
     syncAll();
-    void rpc('sd_get').then(applyStateResponse).catch(() => {});
+    void rpc('sd_get').then(applyStateResponse).catch((err) => handleRpcError('sd_get', err));
   }
 
   function closeSheet() {
@@ -1619,8 +1940,7 @@ export function setup(ctx) {
 
     const forceKindBtn = target?.closest?.('[data-force-kind]');
     if (forceKindBtn) {
-      const k = forceKindBtn.dataset.forceKind;
-      void rpc('sd_force_pulse', { kind: k }).then(applyStateResponse).catch(() => {});
+      void pushForcePulse(forceKindBtn.dataset.forceKind);
       return;
     }
 
@@ -1628,14 +1948,21 @@ export function setup(ctx) {
     if (delCastBtn) {
       e.stopPropagation();
       const id = delCastBtn.dataset.delCast;
-      void rpc('sd_del_cast', { id }).then(applyStateResponse).catch(() => {});
+      state.livingWorld.cast = state.livingWorld.cast.filter((m) => m.id !== id);
+      syncAll();
+      void rpc('sd_del_cast', { id }).then(applyStateResponse).catch((err) => handleRpcError('sd_del_cast', err));
       return;
     }
 
     const cycleCastBtn = target?.closest?.('[data-cycle-cast]');
     if (cycleCastBtn) {
       const id = cycleCastBtn.dataset.cycleCast;
-      void rpc('sd_cycle_cast', { id }).then(applyStateResponse).catch(() => {});
+      const order = ['active', 'offscreen', 'muted'];
+      state.livingWorld.cast = state.livingWorld.cast.map((m) =>
+        m.id === id ? { ...m, status: order[(order.indexOf(m.status) + 1) % order.length] } : m,
+      );
+      syncAll();
+      void rpc('sd_cycle_cast', { id }).then(applyStateResponse).catch((err) => handleRpcError('sd_cycle_cast', err));
       return;
     }
 
@@ -1643,7 +1970,7 @@ export function setup(ctx) {
     if (delCustomBtn) {
       e.stopPropagation();
       const id = delCustomBtn.dataset.delCustom;
-      void rpc('sd_del_custom_dial', { id }).then(applyStateResponse).catch(() => {});
+      void rpc('sd_del_custom_dial', { id }).then(applyStateResponse).catch((err) => handleRpcError('sd_del_custom_dial', err));
       return;
     }
 
@@ -1664,8 +1991,7 @@ export function setup(ctx) {
 
     const levelBtn = target?.closest?.('[data-level]');
     if (levelBtn) {
-      const lv = levelBtn.dataset.level;
-      void pushAntiSlop({ level: lv, enabled: true });
+      void pushAntiSlop({ level: levelBtn.dataset.level, enabled: true });
       return;
     }
 
@@ -1695,9 +2021,23 @@ export function setup(ctx) {
 
     if (act === 'close') {
       closeSheet();
+    } else if (act === 'footerJump') {
+      const targetSec = armedCount() > 0 ? 'dials' : 'pulse';
+      openSections.add(targetSec);
+      try {
+        localStorage.setItem(SEC_KEY, JSON.stringify(Array.from(openSections)));
+      } catch {}
+      syncSectionsUI();
+      const targetEl = targetSec === 'dials' ? secDialsEl : secPulseEl;
+      targetEl?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
     } else if (act === 'footerAction') {
       if (armedCount() > 0 || state.pulseStatus.forcePulse) {
-        void rpc('sd_clear_dials').then(applyStateResponse).catch(() => {});
+        state.activeDials = [];
+        state.whisper = '';
+        state.pulseStatus = { ...state.pulseStatus, forcePulse: false, forcedKind: null };
+        recomputeLocalPulseStatus();
+        syncAll();
+        void rpc('sd_clear_dials').then(applyStateResponse).catch((err) => handleRpcError('sd_clear_dials', err));
       } else {
         closeSheet();
       }
@@ -1708,7 +2048,7 @@ export function setup(ctx) {
     } else if (act === 'toggleIncludeCast') {
       void pushLivingWorld({ includeCast: !state.livingWorld.includeCast });
     } else if (act === 'forcePulse') {
-      void rpc('sd_force_pulse', {}).then(applyStateResponse).catch(() => {});
+      void pushForcePulse(null);
     } else if (act === 'toggleCastForm') {
       showCastForm = !showCastForm;
       syncPulseUI();
@@ -1726,7 +2066,7 @@ export function setup(ctx) {
           showCastForm = false;
           applyStateResponse(res);
         })
-        .catch(() => {});
+        .catch((err) => handleRpcError('sd_add_cast', err));
     } else if (act === 'toggleNewForm') {
       showNewForm = !showNewForm;
       syncDialsUI();
@@ -1744,9 +2084,14 @@ export function setup(ctx) {
           showNewForm = false;
           applyStateResponse(res);
         })
-        .catch(() => {});
+        .catch((err) => handleRpcError('sd_add_custom_dial', err));
     } else if (act === 'clear') {
-      void rpc('sd_clear_dials').then(applyStateResponse).catch(() => {});
+      state.activeDials = [];
+      state.whisper = '';
+      state.pulseStatus = { ...state.pulseStatus, forcePulse: false, forcedKind: null };
+      recomputeLocalPulseStatus();
+      syncAll();
+      void rpc('sd_clear_dials').then(applyStateResponse).catch((err) => handleRpcError('sd_clear_dials', err));
     } else if (act === 'toggleSlop') {
       void pushAntiSlop({ enabled: !state.antiSlop.enabled });
     } else if (act === 'addBan') {
@@ -1779,7 +2124,7 @@ export function setup(ctx) {
           showCastForm = false;
           applyStateResponse(res);
         })
-        .catch(() => {});
+        .catch((err) => handleRpcError('sd_add_cast', err));
     }
   });
 
@@ -1801,34 +2146,45 @@ export function setup(ctx) {
     scheduleMount();
     if (isOpen) placeDropdown();
   };
+  const onAnyTap = () => {
+    // Re-check tab visibility shortly after any navigation/tab tap
+    setTimeout(scheduleMount, 80);
+    setTimeout(scheduleMount, 280);
+  };
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onViewportChange);
   window.addEventListener('popstate', onViewportChange);
   window.addEventListener('hashchange', onViewportChange);
+  window.addEventListener('focus', onViewportChange);
+  document.addEventListener('visibilitychange', onViewportChange);
+  document.addEventListener('click', onAnyTap, true);
   window.visualViewport?.addEventListener('resize', onViewportChange);
 
-  // Initial mount & sync
+  // Initial mount & sync + lightweight guard interval for CSS-only tab switches
   syncAll();
   mountIntoTopBar();
   mountTimer = setTimeout(mountIntoTopBar, 320);
   mountTimer2 = setTimeout(mountIntoTopBar, 1100);
-  void rpc('sd_get').then(applyStateResponse).catch(() => {});
+  healthInterval = setInterval(mountIntoTopBar, 450);
+  void rpc('sd_get').then(applyStateResponse).catch((err) => handleRpcError('sd_get', err));
 
   return () => {
     observer.disconnect();
     if (mountRaf !== null) cancelAnimationFrame(mountRaf);
     if (mountTimer) clearTimeout(mountTimer);
     if (mountTimer2) clearTimeout(mountTimer2);
+    if (healthInterval) clearInterval(healthInterval);
     if (whisperTimer) clearTimeout(whisperTimer);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onViewportChange);
     window.removeEventListener('popstate', onViewportChange);
     window.removeEventListener('hashchange', onViewportChange);
+    window.removeEventListener('focus', onViewportChange);
+    document.removeEventListener('visibilitychange', onViewportChange);
+    document.removeEventListener('click', onAnyTap, true);
     window.visualViewport?.removeEventListener('resize', onViewportChange);
     unsubBackend?.();
-    unsubNativeClick?.();
-    nativeHeaderAction?.destroy?.();
     for (const [, entry] of pending) entry.reject(new Error('Extension unloaded'));
     pending.clear();
     topBtn.remove();
