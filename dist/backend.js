@@ -1,42 +1,22 @@
 /**
- * Silent Director v1.2.6 — Lumiverse Spindle Backend (dist/backend.js)
+ * Silent Director v1.2.7 — Lumiverse Spindle Backend (dist/backend.js)
  *
- * New in v1.2.5:
- * - Extracts speaker names directly from custom XML/HTML dialogue tags BEFORE stripping tags
- *   (e.g. `<eidos_dialogue speaker="Johnny MacTavish" ...>`, `<dialogue char="Reina">`, `<msg from="Marco">`,
- *   `<speech sender="Dante">`, `<npc_line name="Taro">`), while skipping form/meta/media HTML tags.
- * - Strips `<think>`, `<thinking>`, `<reasoning>`, `<analysis>`, `<ooc>`, `<infoboard>`, `<status>`, `<clock>`,
- *   `<weather>` blocks before scanning so reasoning/HUD text never leaks into NPC List.
- * - Detects movement/action-beat paragraphs adjacent to dialogue quotes (no "said" / "muttered" needed!),
- *   e.g. `Changbin sat up so fast...` / `Han had both hands in his hair.` -> quote.
- * - Supports Korean/Japanese honorific vocatives inside quotes (`Chan-ah`, `Minho-hyung`, `Sora-san`).
- * - Expands stopwords (numbers, colors, ambient/body/HUD nouns) to keep false positives near zero.
- *
- * Previous v1.2.4:
- * - Much stronger Auto-Read NPC scanner (0 extra API calls):
- *   - Strips HTML/SVG/markdown & reads stylized speaker headers (`— Kyle Garrick —`, `**Johnny MacTavish:**`,
- *     HTML `<div>`/`<span>` headers, waveform dividers, `[Soap]`).
- *   - Supports multi-word names (`Kyle Garrick`), Scottish/Irish/prefix surnames (`MacTavish`, `McBride`, `O'Connor`).
- *   - Reads direct address inside quotes (`"Shut it, Soap."`), general possessives (`Johnny's line of sight`),
- *     and `msg.name` on message DTOs.
- *   - Merges standalone first/last names (`Johnny`) into full names (`Johnny MacTavish`).
- *   - Tracks `charsCount` in `scanStatus` for clear diagnostics.
- *
- * Previous v1.2.3:
- * 1. Editable NPC List backend support (`sd_edit_cast`, `sd_rescan_npcs`, `sd_restore_one_dismissed`):
- *    - Edit any scanned (AUTO) or pinned (PINNED) NPC's name, relationship/vibe, and status.
- *    - Editing an AUTO entry promotes it to PINNED (`statusLocked: true`) so Auto-Read never overwrites your fix.
- *    - Renaming an AUTO entry automatically hides the old misread word in `dismissedByChat` so it won't reappear.
- * 2. Scan evidence & last-scan metadata (`cue`, `evidence`, `hits`, `scanStatus`):
- *    - Shows *why* Auto-Read picked up each name (e.g. `texted/called · 2×` + short excerpt) right in the List panel.
- *    - Keeps `evidence` and `cue` strictly UI-side (never injected into prompts).
- *    - Keeps a lightweight in-memory recent-message snapshot (RAM only, never saved to disk) so `Rescan` works anytime after 1 reply.
- * 3. Returns `dismissedNames` per chat so individual hidden auto-scans can be reviewed and restored.
+ * Updates in v1.2.7:
+ * - Full state persistence: adds `director_prefs.json` in `spindle.userStorage` so `sticky`
+ *   (plus locked `activeDials` & `whisper` while Sticky is ON) survive reloads/restarts.
+ * - Sanitizes saved `autoByChat` on load (`Example Text`, stopwords, etc.) and auto-cleans
+ *   `living_world.json` if stale junk entries from older versions were present.
+ * - Strengthens `{{char}}` alias/callsign exclusion (scans first 3 system messages up to 4k
+ *   chars each for `Alias:`/`Callsign:`/`Codename:`/`Nickname:`/`AKA:` plus quoted nicknames
+ *   like `Simon "Ghost" Riley`), and prunes non-locked `auto` matches that belong to `{{char}}`.
+ * - Enforces `worldEnabled` cleanly across `buildDirective` (blocks Scene Cast, Quiet Hold,
+ *   and auto pulses completely when World Pulse is turned OFF).
+ * - Deduplicates `EXCLUDED_STOPWORDS` and removes stale redundancy.
  *
  * Operator-scoped safe: isolates state per `userId` and replies with `frontendSessionId`.
  */
 
-const BACKEND_VERSION = '1.2.6';
+const BACKEND_VERSION = '1.2.7';
 
 const DIALS = [
   // Living-World Dials (4)
@@ -170,20 +150,61 @@ const IDLE_SCENE_RE =
   /\b(?:quiet|silence|silent|pause|paused|bored|sigh(?:ed|s|ing)?|couch|sofa|chair|desk|kitchen|living room|waiting|still|stare(?:d|s|ing)?|nothing to do|scrolling|tv)\b/gi;
 
 const EXCLUDED_STOPWORDS = new Set([
-  'the','and','but','for','nor','yet','with','from','into','onto','over','under','about','after','before','while','when','where','which','what','whose','whom','then','than','that','this','these','those','they','them','their','there','here','were','was','are','been','being','have','has','had','does','did','will','would','could','should','shall','must','may','might','can','just','only','even','still','also','very','much','more','most','some','any','all','both','each','every','many','few','none','such','own','same','other','another','next','last','first','second','third','once','twice','again','ever','never','always','often','sometimes','usually','really','quite','maybe','perhaps','probably','okay','yeah','yes','nope','nah','hey','hello','sorry','please','thanks','thank','well','good','fine','great','nice','bad','cold','warm','hot','dark','light','soft','hard','quiet','loud','late','early','long','short','tall','small','big','old','new','dead','alive','away','back','down','out','off','now','soon','later','today','tonight','tomorrow','yesterday','morning','afternoon','evening','night','midnight','noon','rain','wind','snow','sun','moon','sky','time','life','love','hate','fear','hope','pain','hurt','god','jesus','christ','damn','hell','lord','fuck','shit','bitch','bloody','mate',
-  'monday','tuesday','wednesday','thursday','friday','saturday','sunday',
-  'january','february','march','april','june','july','august','september','october','november','december',
-  'his','her','him','she','you','your','yours','ours','our','its','who','how','why','not','don','won','didn','isn','wasn','aren','weren',
-  'someone','somebody','anyone','anybody','everyone','everybody','nobody','nothing','something','anything','everything','somewhere','anywhere','everywhere','nowhere',
-  'man','woman','guy','girl','boy','kid','child','baby','lady','gentleman','person','people','stranger','passerby','crowd','friend','friends','coworker','neighbor','neighbour','regular','staff','boss','chief','sir','maam','miss','mrs','mr','ms','dr','doctor','nurse','waiter','waitress','barista','server','bartender','cashier','clerk','receptionist','driver','officer','guard','soldier','agent','captain','sergeant','lieutenant','major','general','colonel','commander','corporal','rookie','private','mom','mother','dad','father','sister','brother','aunt','uncle','cousin','grandma','grandpa','wife','husband','partner','roommate',
-  'door','window','room','bed','bedroom','couch','sofa','chair','table','counter','booth','desk','kitchen','bath','bathroom','shower','floor','wall','ceiling','hall','hallway','lobby','stairs','elevator','roof','rooftop','street','road','alley','sidewalk','park','cafe','coffee','bar','pub','club','diner','restaurant','shop','store','market','mall','office','clinic','hospital','station','train','bus','subway','car','phone','screen','curtain','curtains','jacket','shirt','water','food','tea','beer','wine','glass','mug','cup','bag','keys','watch','hand','hands','eyes','voice','smile','breath','head','heart','mind','face','body','shoulder','arm','arms','leg','legs','hair',
-  'english','british','american','scottish','irish','welsh','russian','japanese','korean','chinese','indonesian','javanese','spanish','french','german','italian','london','tokyo','jakarta','paris','new','york','chicago','manchester','moscow','seoul',
-  'outside','inside','downstairs','upstairs','beside','behind','across','around','through','without','between','against','towards','toward','almost','already','enough','actually','finally','suddenly','slowly','quietly','softly','barely','nearly','instead','anyway','either','neither','whether','because','though','although','until','unless','since',
-  'quickly','gently','heavily','lightly','firmly','hardly','merely','simply','easily','clearly','eventually','immediately','right','left','wait','look','listen','stop','stay','come','take','give','make','keep','hold','let','put','run','walk','turn','move','pull','push','grab','drop','pick','check','feel','felt','knew','know','mean','need','want','like','true','sure','home','work','sleep','wake','half','part','rest','whole','deep','fast','slow','easy','full','open','shut','done','gone','lost','free','safe','calm','busy','lazy','crazy','weird','funny','angry','happy','tired','awake','alone','ready','wrong','bye',
-  'honestly','seriously','actually','literally','obviously','definitely','especially','apparently','unfortunately','thankfully','basically','technically','imagine','remember','forget','ignore','trust','relax','breathe','careful','whatever','whoever','meanwhile','darling','babe','sweetheart','honey','dear','angel','princess','idiot','moron','bastard','asshole','jerk','fucker','loser','coward','dude','bro','pal','buddy','mama','papa','lad','lass','lassie','fella','chap','bloke','custody','supply','security','hq','base','team','squad','unit','house','chapter','scene','note','narration','summary','memory','context','location','date','weather','mood','status','attire','outfit','thought','thoughts','relationship','pov','internal','monologue','reply','message','alert','notification','voicemail','email','update','report','warning','reminder','errand','frame','perimeter','vault','leave','pint','alright','yep','cool','sweet','fair','real','welcome','aye','nay','ye','oi','oy','oye','uh','um','hmm','huh','oh','ah','gettin','getting','fuckin','fucking','bullshit','arse','cunt','twat','piss','dick','nothing','something','anything','everything','line','sight','morning','evening','night',
-  'four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety','hundred','thousand','million','fourth','fifth','sixth','seventh','eighth','ninth','tenth',
-  'white','black','red','blue','green','grey','gray','pale','yellow','pink','purple','orange','brown','silver','gold','golden','blonde','blond','crimson','scarlet','violet','indigo','bright','dim','neon','transparent','clear',
-  'silence','shadow','shadows','breeze','music','traffic','fire','smoke','steam','frost','fog','mist','dust','metal','wood','steel','stone','thunder','lightning','sunlight','moonlight','warmth','chill','heat','smell','scent','sound','sounds','noise','footsteps','echo','echoes','tension','dread','panic','relief','guilt','anger','rage','grief','pride','shame','confusion','laughter','chuckle','breathing','heartbeat','pulse','blood','sweat','tears','tear','shiver','tremble','weight','moment','moments','second','seconds','minute','minutes','hour','hours','days','week','weeks','month','months','year','years','clock','doors','gate','lock','latch','windows','blinds','walls','corner','cushion','cushions','pillows','blanket','blankets','sheet','sheets','mattress','fridge','stove','oven','kettle','remote','camera','engine','tires','headlights','siren','sirens','bell','alarm','buzzer','delivery','bodies','body','skin','muscle','muscles','gaze','stare','brow','brows','eyebrow','eyebrows','mouth','lips','tongue','teeth','jaw','cheek','cheeks','neck','throat','shoulders','chest','ribs','stomach','waist','hip','hips','thigh','thighs','knee','knees','ankle','ankles','foot','feet','sock','socks','shoe','shoes','boot','boots','sleeve','sleeves','coat','hoodie','sweater','pants','jeans','skirt','dress','mask','hat','cap','glove','gloves','finger','fingers','thumb','thumbs','palm','palms','fist','fists','wrist','wrists','elbow','elbows','spine','brain','feeling','feelings','words','word','sentence','tone','scowl','glare','sigh','groan','whisper','murmur','chatter','rumble','click','knock','bang','thud','crash','rustle','patter','drizzle','downpour','splash','drip','cloud','clouds','horizon','city','town','balcony','patio','garden','yard','grass','tree','trees','leaf','leaves','branch','branches','flower','flowers','bird','birds','dog','dogs','cat','cats','cow','horse','cars','truck','plane','boat','ship','helicopter','lift','bench','lamp','lamps','candle','candles','flame','flames','spark','sparks','dirt','mud','sand','rock','rocks','wave','waves','tide','ocean','sea','lake','river','creek','pool','tub','sink','faucet','laptop','keyboard','tablet','radio','headset','headphones','earbuds','bags','box','boxes','paper','papers','file','files','folder','book','books','pen','pens','pencil','card','cards','coin','coins','bill','bills','money','cash','wallet','purse','strap','belt','zipper','button','buttons','mirror','lens','ribbon','string','rope','chain','tape','paint','ink','chalk','oil','grease','salt','sugar','spice','honey','garlic','chicken','rice','noodles','bread','cheese','butter','milk','whiskey','vodka','gin','rum','soda','juice','soup','cake','pie','pizza','pasta','steak','egg','eggs','meat','fish','fruit','berry','apple','lemon','lime','dinner','lunch','breakfast','snack','meal','drink','drinks','shot','sip','bite','step','steps','television','title','edit','lyric','lyrics','afternoon','overcast','cloudy','sunny','rainy','snowy','windy','humid','foggy','example','examples','sample','samples','placeholder','template','format','according','otherwise','however','therefore','besides','during','within','others','several','baby','doc','one','two','three',
+  'the','and','but','for','nor','yet','with','from','into','onto','over','under','about','after','before','while','when','where','which','what',
+  'whose','whom','then','than','that','this','these','those','they','them','their','there','here','were','was','are','been','being','have','has',
+  'had','does','did','will','would','could','should','shall','must','may','might','can','just','only','even','still','also','very','much','more',
+  'most','some','any','all','both','each','every','many','few','none','such','own','same','other','another','next','last','first','second','third',
+  'once','twice','again','ever','never','always','often','sometimes','usually','really','quite','maybe','perhaps','probably','okay','yeah','yes','nope','nah','hey',
+  'hello','sorry','please','thanks','thank','well','good','fine','great','nice','bad','cold','warm','hot','dark','light','soft','hard','quiet','loud',
+  'late','early','long','short','tall','small','big','old','new','dead','alive','away','back','down','out','off','now','soon','later','today',
+  'tonight','tomorrow','yesterday','morning','afternoon','evening','night','midnight','noon','rain','wind','snow','sun','moon','sky','time','life','love','hate','fear',
+  'hope','pain','hurt','god','jesus','christ','damn','hell','lord','fuck','shit','bitch','bloody','mate','monday','tuesday','wednesday','thursday','friday','saturday',
+  'sunday','january','february','march','april','june','july','august','september','october','november','december','his','her','him','she','you','your','yours','ours',
+  'our','its','who','how','why','not','don','won','didn','isn','wasn','aren','weren','someone','somebody','anyone','anybody','everyone','everybody','nobody',
+  'nothing','something','anything','everything','somewhere','anywhere','everywhere','nowhere','man','woman','guy','girl','boy','kid','child','baby','lady','gentleman','person','people',
+  'stranger','passerby','crowd','friend','friends','coworker','neighbor','neighbour','regular','staff','boss','chief','sir','maam','miss','mrs','mr','ms','dr','doctor',
+  'nurse','waiter','waitress','barista','server','bartender','cashier','clerk','receptionist','driver','officer','guard','soldier','agent','captain','sergeant','lieutenant','major','general','colonel',
+  'commander','corporal','rookie','private','mom','mother','dad','father','sister','brother','aunt','uncle','cousin','grandma','grandpa','wife','husband','partner','roommate','door',
+  'window','room','bed','bedroom','couch','sofa','chair','table','counter','booth','desk','kitchen','bath','bathroom','shower','floor','wall','ceiling','hall','hallway',
+  'lobby','stairs','elevator','roof','rooftop','street','road','alley','sidewalk','park','cafe','coffee','bar','pub','club','diner','restaurant','shop','store','market',
+  'mall','office','clinic','hospital','station','train','bus','subway','car','phone','screen','curtain','curtains','jacket','shirt','water','food','tea','beer','wine',
+  'glass','mug','cup','bag','keys','watch','hand','hands','eyes','voice','smile','breath','head','heart','mind','face','body','shoulder','arm','arms',
+  'leg','legs','hair','english','british','american','scottish','irish','welsh','russian','japanese','korean','chinese','indonesian','javanese','spanish','french','german','italian','london',
+  'tokyo','jakarta','paris','york','chicago','manchester','moscow','seoul','outside','inside','downstairs','upstairs','beside','behind','across','around','through','without','between','against',
+  'towards','toward','almost','already','enough','actually','finally','suddenly','slowly','quietly','softly','barely','nearly','instead','anyway','either','neither','whether','because','though',
+  'although','until','unless','since','quickly','gently','heavily','lightly','firmly','hardly','merely','simply','easily','clearly','eventually','immediately','right','left','wait','look',
+  'listen','stop','stay','come','take','give','make','keep','hold','let','put','run','walk','turn','move','pull','push','grab','drop','pick',
+  'check','feel','felt','knew','know','mean','need','want','like','true','sure','home','work','sleep','wake','half','part','rest','whole','deep',
+  'fast','slow','easy','full','open','shut','done','gone','lost','free','safe','calm','busy','lazy','crazy','weird','funny','angry','happy','tired',
+  'awake','alone','ready','wrong','bye','honestly','seriously','literally','obviously','definitely','especially','apparently','unfortunately','thankfully','basically','technically','imagine','remember','forget','ignore',
+  'trust','relax','breathe','careful','whatever','whoever','meanwhile','darling','babe','sweetheart','honey','dear','angel','princess','idiot','moron','bastard','asshole','jerk','fucker',
+  'loser','coward','dude','bro','pal','buddy','mama','papa','lad','lass','lassie','fella','chap','bloke','custody','supply','security','hq','base','team',
+  'squad','unit','house','chapter','scene','note','narration','summary','memory','context','location','date','weather','mood','status','attire','outfit','thought','thoughts','relationship',
+  'pov','internal','monologue','reply','message','alert','notification','voicemail','email','update','report','warning','reminder','errand','frame','perimeter','vault','leave','pint','alright',
+  'yep','cool','sweet','fair','real','welcome','aye','nay','ye','oi','oy','oye','uh','um','hmm','huh','oh','ah','gettin','getting',
+  'fuckin','fucking','bullshit','arse','cunt','twat','piss','dick','line','sight','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen',
+  'fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety','hundred','thousand','million','fourth','fifth','sixth',
+  'seventh','eighth','ninth','tenth','white','black','red','blue','green','grey','gray','pale','yellow','pink','purple','orange','brown','silver','gold','golden',
+  'blonde','blond','crimson','scarlet','violet','indigo','bright','dim','neon','transparent','clear','silence','shadow','shadows','breeze','music','traffic','fire','smoke','steam',
+  'frost','fog','mist','dust','metal','wood','steel','stone','thunder','lightning','sunlight','moonlight','warmth','chill','heat','smell','scent','sound','sounds','noise',
+  'footsteps','echo','echoes','tension','dread','panic','relief','guilt','anger','rage','grief','pride','shame','confusion','laughter','chuckle','breathing','heartbeat','pulse','blood',
+  'sweat','tears','tear','shiver','tremble','weight','moment','moments','seconds','minute','minutes','hour','hours','days','week','weeks','month','months','year','years',
+  'clock','doors','gate','lock','latch','windows','blinds','walls','corner','cushion','cushions','pillows','blanket','blankets','sheet','sheets','mattress','fridge','stove','oven',
+  'kettle','remote','camera','engine','tires','headlights','siren','sirens','bell','alarm','buzzer','delivery','bodies','skin','muscle','muscles','gaze','stare','brow','brows',
+  'eyebrow','eyebrows','mouth','lips','tongue','teeth','jaw','cheek','cheeks','neck','throat','shoulders','chest','ribs','stomach','waist','hip','hips','thigh','thighs',
+  'knee','knees','ankle','ankles','foot','feet','sock','socks','shoe','shoes','boot','boots','sleeve','sleeves','coat','hoodie','sweater','pants','jeans','skirt',
+  'dress','mask','hat','cap','glove','gloves','finger','fingers','thumb','thumbs','palm','palms','fist','fists','wrist','wrists','elbow','elbows','spine','brain',
+  'feeling','feelings','words','word','sentence','tone','scowl','glare','sigh','groan','whisper','murmur','chatter','rumble','click','knock','bang','thud','crash','rustle',
+  'patter','drizzle','downpour','splash','drip','cloud','clouds','horizon','city','town','balcony','patio','garden','yard','grass','tree','trees','leaf','leaves','branch',
+  'branches','flower','flowers','bird','birds','dog','dogs','cat','cats','cow','horse','cars','truck','plane','boat','ship','helicopter','lift','bench','lamp',
+  'lamps','candle','candles','flame','flames','spark','sparks','dirt','mud','sand','rock','rocks','wave','waves','tide','ocean','sea','lake','river','creek',
+  'pool','tub','sink','faucet','laptop','keyboard','tablet','radio','headset','headphones','earbuds','bags','box','boxes','paper','papers','file','files','folder','book',
+  'books','pen','pens','pencil','card','cards','coin','coins','bill','bills','money','cash','wallet','purse','strap','belt','zipper','button','buttons','mirror',
+  'lens','ribbon','string','rope','chain','tape','paint','ink','chalk','oil','grease','salt','sugar','spice','garlic','chicken','rice','noodles','bread','cheese',
+  'butter','milk','whiskey','vodka','gin','rum','soda','juice','soup','cake','pie','pizza','pasta','steak','egg','eggs','meat','fish','fruit','berry',
+  'apple','lemon','lime','dinner','lunch','breakfast','snack','meal','drink','drinks','shot','sip','bite','step','steps','television','title','edit','lyric','lyrics',
+  'overcast','cloudy','sunny','rainy','snowy','windy','humid','foggy','example','examples','sample','samples','placeholder','template','format','according','otherwise','however','therefore','besides',
+  'during','within','others','several','doc','one','two','three','prompt','instruction','instructions',
 ]);
 
 const HTML_SKIP_NAME_TAGS = new Set([
@@ -504,10 +525,11 @@ async function ensureState(userId) {
 
   const uOpt = userId ? { userId } : {};
   try {
-    const [savedSlop, savedDials, savedWorld] = await Promise.all([
+    const [savedSlop, savedDials, savedWorld, savedPrefs] = await Promise.all([
       spindle.userStorage.getJson('antislop.json', { fallback: null, ...uOpt }).catch(() => null),
       spindle.userStorage.getJson('custom_dials.json', { fallback: [], ...uOpt }).catch(() => []),
       spindle.userStorage.getJson('living_world.json', { fallback: null, ...uOpt }).catch(() => null),
+      spindle.userStorage.getJson('director_prefs.json', { fallback: null, ...uOpt }).catch(() => null),
     ]);
 
     if (savedSlop && typeof savedSlop === 'object') {
@@ -561,6 +583,39 @@ async function ensureState(userId) {
         chatMeta: normalizeChatMeta(savedWorld.chatMeta),
       };
     }
+
+    if (savedPrefs && typeof savedPrefs === 'object') {
+      st.sticky = Boolean(savedPrefs.sticky);
+      if (st.sticky) {
+        const customIds = new Set(st.customDials.map((d) => d.id));
+        st.activeDials = Array.isArray(savedPrefs.activeDials)
+          ? Array.from(
+              new Set(
+                savedPrefs.activeDials
+                  .map(String)
+                  .filter((id) => DIAL_MAP.has(id) || customIds.has(id)),
+              ),
+            )
+          : [];
+        st.whisper = typeof savedPrefs.whisper === 'string' ? savedPrefs.whisper.slice(0, 280) : '';
+      }
+    }
+
+    // Purge stale invalid `auto` entries saved by older versions (e.g. `Example Text`, stopwords)
+    let purgedAuto = false;
+    const emptyEx = new Set();
+    for (const [ck, list] of Object.entries(st.livingWorld.autoByChat)) {
+      if (!Array.isArray(list)) continue;
+      const cleaned = list.filter((m) => isCleanNpcName(m.name, emptyEx));
+      if (cleaned.length !== list.length) {
+        purgedAuto = true;
+        if (cleaned.length) st.livingWorld.autoByChat[ck] = cleaned;
+        else delete st.livingWorld.autoByChat[ck];
+      }
+    }
+    if (purgedAuto) {
+      await persistLivingWorld(st.livingWorld, userId).catch(() => {});
+    }
   } catch {
     // Ignore storage read errors on first run
   }
@@ -582,6 +637,14 @@ async function persistLivingWorld(livingWorld, userId, keepChatKey) {
   if (keepChatKey) pruneOldChats(livingWorld, keepChatKey);
   const uOpt = userId ? { userId } : {};
   await spindle.userStorage.setJson('living_world.json', livingWorld, { ...uOpt }).catch(() => {});
+}
+
+async function persistDirectorPrefs(st, userId) {
+  const uOpt = userId ? { userId } : {};
+  const payload = st.sticky
+    ? { sticky: true, activeDials: [...st.activeDials], whisper: st.whisper }
+    : { sticky: false, activeDials: [], whisper: '' };
+  await spindle.userStorage.setJson('director_prefs.json', payload, { ...uOpt }).catch(() => {});
 }
 
 function extractMessageText(msg) {
@@ -680,6 +743,26 @@ function detectMainCharFromMessages(messages, context) {
   return best;
 }
 
+function extractQuotedNicknames(text, targetSet, anchorTokens) {
+  if (!text) return;
+  // Matches `Simon "Ghost" Riley`, `Simon 'Ghost' Riley`, `Simon (“Ghost”) Riley`
+  const reQuotedBetween = /\b([A-Z][a-z]{1,16})\s+["“'‘(]+\s*([A-Z][A-Za-z]{2,16})\s*["”'’)]+\s+([A-Z][a-z]{1,16})\b/g;
+  for (const m of text.matchAll(reQuotedBetween)) {
+    const first = m[1].toLowerCase();
+    const nick = m[2].toLowerCase();
+    const last = m[3].toLowerCase();
+    if (anchorTokens.has(first) || anchorTokens.has(last)) {
+      if (!EXCLUDED_STOPWORDS.has(nick)) targetSet.add(nick);
+    }
+  }
+  // Matches `Simon Riley ("Ghost")`, `Riley, known as "Ghost"`, `callsign Ghost`, `alias: Ghost`
+  const reCallsignLine = /\b(?:call\s*sign|code\s*name|nick\s*name|alias(?:es)?|a\.?k\.?a\.?|goes by|known as)\s*[:=\-]?\s*["“'‘]?([A-Z][A-Za-z]{2,18})["”'’]?/gi;
+  for (const m of text.matchAll(reCallsignLine)) {
+    const tok = (m[1] || '').toLowerCase();
+    if (tok && !EXCLUDED_STOPWORDS.has(tok)) targetSet.add(tok);
+  }
+}
+
 function collectExcludedNames(messages, context, detectedMainChar) {
   const excluded = new Set();
   if (detectedMainChar) addNameTokens(excluded, detectedMainChar);
@@ -692,18 +775,34 @@ function collectExcludedNames(messages, context, detectedMainChar) {
     addNameTokens(excluded, context.personaName);
     addNameTokens(excluded, context.persona_name);
   }
+
+  // Scan up to 3 system messages (4000 chars each) for identity/alias headers & quoted nicknames
   if (Array.isArray(messages)) {
-    const firstSys = messages.find((m) => m && String(m.role || '').toLowerCase() === 'system');
-    const sysText = extractMessageText(firstSys).slice(0, 1200);
-    if (sysText) {
+    const sysMsgs = messages
+      .filter((m) => m && String(m.role || '').toLowerCase() === 'system')
+      .slice(0, 3);
+    for (const sm of sysMsgs) {
+      const sysText = extractMessageText(sm).slice(0, 4000);
+      if (!sysText) continue;
       const idMatches = sysText.matchAll(
-        /^(?:character|persona|user|full name|name|alias(?:es)?)\s*:\s*([^\n]{1,64})$/gim,
+        /^(?:character|persona|user|full name|name|alias(?:es)?|call\s*sign|code\s*name|nick\s*name|a\.?k\.?a\.?)\s*:\s*([^\n]{1,72})$/gim,
       );
       for (const m of idMatches) addNameTokens(excluded, m[1]);
       const youAre = sysText.match(
-        /\bYou are\s+([A-Z][A-Za-z"'\s-]{1,40}?)(?:,|\.|\n|—|–|\s+a\s+|\s+an\s+|\s+the\s+)/,
+        /\bYou are\s+([A-Z][A-Za-z"'\s-]{1,42}?)(?:,|\.|\n|—|–|\s+a\s+|\s+an\s+|\s+the\s+)/,
       );
       if (youAre) addNameTokens(excluded, youAre[1]);
+      extractQuotedNicknames(sysText, excluded, excluded);
+    }
+
+    // Also inspect recent bot/assistant text ONLY for explicit `First "Nick" Last` tied to detectedMainChar
+    if (detectedMainChar) {
+      const anchor = new Set();
+      addNameTokens(anchor, detectedMainChar);
+      const nonSys = messages.filter((m) => m && String(m.role || '').toLowerCase() !== 'system').slice(-6);
+      for (const m of nonSys) {
+        extractQuotedNicknames(extractMessageText(m).slice(0, 2400), excluded, anchor);
+      }
     }
   }
   return excluded;
@@ -1022,6 +1121,7 @@ function scanTextsForNpcs(st, chatKey, textList, excludedSet, tracker) {
   const merged = [];
   const used = new Set();
   for (const prev of prevAuto) {
+    if (!isCleanNpcName(prev.name, excludedSet)) continue;
     const low = prev.name.toLowerCase();
     if (dismissed.has(low) || manualNames.has(low)) continue;
     if (!low.includes(' ') && manualTokens.has(low)) continue;
@@ -1065,6 +1165,7 @@ function scanTextsForNpcs(st, chatKey, textList, excludedSet, tracker) {
 
   if (merged.length < MAX_AUTO_PER_CHAT) {
     for (const prev of prevAuto) {
+      if (!isCleanNpcName(prev.name, excludedSet)) continue;
       const low = prev.name.toLowerCase();
       if (used.has(low) || dismissed.has(low) || manualNames.has(low)) continue;
       if (!low.includes(' ') && manualTokens.has(low)) continue;
@@ -1196,7 +1297,7 @@ function formatCastList(members) {
 }
 
 function buildSceneCastBlock(lw, chatKey, sceneMode) {
-  if (!lw.includeCast) return '';
+  if (!lw.worldEnabled || !lw.includeCast) return '';
   if (lw.quietGuard && sceneMode === 'quiet') return '';
 
   const cast = getCombinedCast(lw, chatKey);
@@ -1304,7 +1405,7 @@ function buildDirective(st, chatKey, pulseToInject, sceneMode, isPreview) {
   const castText = buildSceneCastBlock(lw, chatKey, sceneMode);
   const pulseText = pulseToInject ? buildPulseBlock(pulseToInject, sceneMode, lw, chatKey) : '';
   const slopText = buildAntiSlopBlock(st.antiSlop);
-  const quietHold = lw.quietGuard && sceneMode === 'quiet' && !pulseToInject ? buildQuietHoldNote() : '';
+  const quietHold = lw.worldEnabled && lw.quietGuard && sceneMode === 'quiet' && !pulseToInject ? buildQuietHoldNote() : '';
 
   const parts = [quietHold, castText, dialsText, pulseText, slopText].filter(Boolean);
 
@@ -1622,6 +1723,7 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
         if (typeof payload.sticky === 'boolean') {
           st.sticky = payload.sticky;
         }
+        await persistDirectorPrefs(st, userId);
         ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
@@ -1641,6 +1743,7 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
         };
         st.customDials = [...st.customDials, newDial].slice(0, 24);
         await persistCustomDials(st.customDials, userId);
+        if (st.sticky) await persistDirectorPrefs(st, userId);
         ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
@@ -1660,6 +1763,7 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
         const t = getTracker(st, ck);
         t.forcePulse = false;
         t.forcedKind = null;
+        await persistDirectorPrefs(st, userId);
         ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
