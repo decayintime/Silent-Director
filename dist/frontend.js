@@ -1,37 +1,29 @@
 /**
- * Silent Director v1.3.2 — Lumiverse Spindle Frontend (dist/frontend.js)
+ * Silent Director v1.3.3 — Lumiverse Spindle Frontend (dist/frontend.js)
  *
- * Hotfix v1.3.2:
- * - Fixes unpressable controls inside scrollable Liquid Glass dropdown on mobile WebView:
- *   - Flattens `.sd-dropdown` (removes `transform`/`brightness()`/heavy stacked inset shadows)
- *     and lifts it to `z-index: 41051` so compositor hit-testing stays aligned with visible buttons.
- *   - Keeps Liquid Glass translucent & crisp with lighter GPU blur (`12px` frosted / `8px` clear).
- *   - Adds drag-safe `touchend` tap fallback (ignores drags >10px & native inputs, dedupes late clicks)
- *     so buttons work even if WebView drops synthetic `click` events inside scrollable overlays.
- *   - Guards `handleOverlayTap` with `try/catch` displaying any error in `#sd_warn`.
- *   - Skips background `mountIntoTopBar()` & `onAnyTap` DOM churn while dropdown is open.
- *   - Cleans up ALL stale `#sd_overlay`/`#sd_styles` nodes via `querySelectorAll`.
+ * Release v1.3.3 (Clean Rollback to v1.2.8 Base):
+ * - Reverts UI & CSS completely back to the working v1.2.8 Velvet Plum layout (removes theme engine & touch hacks).
+ * - Shows skipped `{{user}}` alongside `{{char}}` in NPC List diagnostics (pairs with backend v1.3.3).
+ * - Uses `querySelectorAll` cleanup for stale `#sd_styles` / `#sd_overlay` elements on reload.
  *
- * Hotfix v1.3.1:
- * - Pairs with backend v1.3.1 (fixes `st.themePrefs` crash in `getStateSync()`).
- * - Adds explicit `pointer-events: auto` + `touch-action: manipulation` on dropdown & buttons for reliable mobile taps.
+ * Hotfix v1.2.8:
+ * - Removes stray dangling `let ` line left over from v1.2.7 edit that prevented the ES module from parsing.
  *
- * Updates in v1.3.0:
- * - Full Theme Engine (pure CSS variables, instant zero-flash load via `localStorage`, synced to `director_prefs.json`):
- *   - `Liquid Glass` (`glass`, default): true transparent crystal frosted glass over chat wallpaper.
- *   - `Velvet Plum` (`plum`): original signature dark plum + pastel pink.
- *   - `Dark` (`dark`): clean neutral obsidian charcoal.
- *   - `AMOLED` (`amoled`): pure `#000000` black + crisp white accent.
- *   - `Rose` (`rose`): smoky berry-rose glass + warm blush.
- *   - `Ice` (`ice`): deep slate-navy glass + icy cyan.
- *   - Plus 3 Clarity pills (`Clear` / `Frosted` / `Solid`), 6 Accent dots, and custom color picker
- *     with automatic light/dark contrast ink calculation.
- * - Sleek Palette toggle button right inside the dropdown header beside `×` (zero clutter in sections 01–03).
- * - Displays both skipped `{{char}}` AND `{{user}}` in NPC List diagnostics (pairs with backend v1.3.0).
- * - Keeps 100% of v1.2.8's flicker-free regen top-bar mounting & full persistence.
+ * Updates in v1.2.7:
+ * - Zero top-bar icon flicker on Regen / swipe:
+ *   - Static `<svg>` + persistent badge `<span>` (no more `topBtn.innerHTML` teardown on every state push).
+ *   - Fast-path in `mountIntoTopBar()` skips DOM writes, `elementFromPoint`, and style thrash when mounted cleanly.
+ *   - Debounced unmount across ALL exit paths (`>= 1.2s` grace + skips unmount while generating/stop button visible).
+ *   - Throttled MutationObserver during streaming token updates.
+ * - Fixed `worldEnabled` persistence bug (now sent inside `sd_set_living_world` payload!).
+ * - Persists `showNpcList` and `showPreview` across reloads in `localStorage`.
+ * - Removed redundant `Auto World Dice` second switch & `sd-explainer` blurb box:
+ *   `World Pulse` ON/OFF controls the module; `PACE` holds `🎲 Auto | 2 | 3 | 4 | 5 | 6 | Off`.
+ * - Fixed misleading edit placeholder (`Role / tie (auto-reads if blank)` -> honest optional note copy).
+ * - Cleans up unused CSS/dead UI branches while keeping every feature intact.
  */
 
-const EXPECTED_BACKEND = '1.3.2';
+const EXPECTED_BACKEND = '1.3.3';
 
 const TOPBAR_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
@@ -44,34 +36,6 @@ const CLOSE_SVG =
   '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="display:block;pointer-events:none;">' +
   '<path d="M18 6 6 18M6 6l12 12"/>' +
   '</svg>';
-
-
-const PALETTE_SVG =
-  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
-  '<path d="M12 22a10 10 0 1 1 10-10c0 2.5-2 4-4 4h-1.8a1.8 1.8 0 0 0-1.3 3c.6.6.6 1.6-.1 2.2-.8.6-1.8.8-2.8.8z"/>' +
-  '<circle cx="7.5" cy="10.5" r="1.1" fill="currentColor" stroke="none"/>' +
-  '<circle cx="11.5" cy="7.5" r="1.1" fill="currentColor" stroke="none"/>' +
-  '<circle cx="16" cy="9.5" r="1.1" fill="currentColor" stroke="none"/>' +
-  '</svg>';
-
-const THEME_PRESETS = [
-  { id: 'glass', label: 'Glass', swatch: 'linear-gradient(135deg, rgba(255,255,255,0.72), rgba(246,212,228,0.45))', accent: '#f6d4e4', ink: '#18121d' },
-  { id: 'plum', label: 'Plum', swatch: 'linear-gradient(135deg, #2b1d3b, #efb7ca)', accent: '#efb7ca', ink: '#19121e' },
-  { id: 'dark', label: 'Dark', swatch: 'linear-gradient(135deg, #1b1b22, #c7d2fe)', accent: '#c7d2fe', ink: '#131522' },
-  { id: 'amoled', label: 'AMOLED', swatch: 'linear-gradient(135deg, #000000 55%, #f4f4f5)', accent: '#f4f4f5', ink: '#000000' },
-  { id: 'rose', label: 'Rose', swatch: 'linear-gradient(135deg, #331927, #f9a8d4)', accent: '#f9a8d4', ink: '#22101a' },
-  { id: 'ice', label: 'Ice', swatch: 'linear-gradient(135deg, #0e1e2b, #7dd3fc)', accent: '#7dd3fc', ink: '#081822' },
-];
-
-const ACCENT_DOTS = [
-  { hex: '', label: 'Auto', bg: 'conic-gradient(#f6d4e4, #7dd3fc, #c4b5fd, #6ee7b7, #f6d4e4)' },
-  { hex: '#f6d4e4', label: 'Pearl', bg: '#f6d4e4' },
-  { hex: '#efb7ca', label: 'Pink', bg: '#efb7ca' },
-  { hex: '#7dd3fc', label: 'Ice', bg: '#7dd3fc' },
-  { hex: '#c4b5fd', label: 'Lilac', bg: '#c4b5fd' },
-  { hex: '#6ee7b7', label: 'Mint', bg: '#6ee7b7' },
-  { hex: '#fcd34d', label: 'Gold', bg: '#fcd34d' },
-];
 
 const PLUS_SVG =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" style="display:block;pointer-events:none;">' +
@@ -166,222 +130,6 @@ const DEFAULT_PULSE_STATUS = {
 };
 
 const STYLE_CSS = `
-/* ---------- Theme Variables (Default: Liquid Glass) ---------- */
-#sd_topbar_btn {
-  --sd-accent: #f6d4e4;
-  --sd-accent-ink: #18121d;
-  --sd-accent-rgb: 246, 212, 228;
-}
-
-#sd_overlay {
-  --sd-backdrop: rgba(0, 0, 0, 0.08);
-  --sd-panel-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(16, 14, 24, 0.22) 100%);
-  --sd-panel-border: rgba(255, 255, 255, 0.30);
-  --sd-panel-shadow: 0 18px 44px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.36);
-  --sd-panel-blur: blur(12px) saturate(145%);
-  --sd-head-border: rgba(255, 255, 255, 0.18);
-  --sd-card-bg: rgba(255, 255, 255, 0.075);
-  --sd-card-border: rgba(255, 255, 255, 0.18);
-  --sd-subcard-bg: rgba(0, 0, 0, 0.18);
-  --sd-input-bg: rgba(0, 0, 0, 0.26);
-  --sd-text: #ffffff;
-  --sd-text-muted: rgba(255, 255, 255, 0.80);
-  --sd-text-dim: rgba(255, 255, 255, 0.68);
-  --sd-text-shadow: none;
-  --sd-accent: #f6d4e4;
-  --sd-accent-ink: #18121d;
-  --sd-accent-rgb: 246, 212, 228;
-  --sd-rail: rgba(var(--sd-accent-rgb), 0.56);
-  --sd-node-bg: rgba(24, 20, 32, 0.42);
-  --sd-switch-off: rgba(0, 0, 0, 0.34);
-  --sd-switch-knob-off: rgba(255, 255, 255, 0.72);
-  --sd-chip-bg: rgba(255, 255, 255, 0.08);
-  --sd-chip-border: rgba(255, 255, 255, 0.18);
-  --sd-footer-bg: rgba(var(--sd-accent-rgb), 0.88);
-  --sd-footer-btn-bg: rgba(18, 15, 24, 0.88);
-  --sd-footer-btn-ink: #f8eff3;
-  --sd-option-bg: #181422;
-}
-
-/* Velvet Plum (Original) */
-#sd_overlay[data-theme="plum"] {
-  --sd-backdrop: rgba(8, 6, 14, 0.44);
-  --sd-panel-bg: linear-gradient(180deg, rgba(30, 22, 42, 0.96) 0%, rgba(18, 15, 26, 0.98) 100%);
-  --sd-panel-border: rgba(var(--sd-accent-rgb), 0.24);
-  --sd-panel-shadow: 0 20px 56px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
-  --sd-panel-blur: blur(12px) saturate(135%);
-  --sd-head-border: rgba(var(--sd-accent-rgb), 0.14);
-  --sd-card-bg: rgba(28, 25, 36, 0.94);
-  --sd-card-border: rgba(255, 255, 255, 0.08);
-  --sd-subcard-bg: rgba(0, 0, 0, 0.28);
-  --sd-input-bg: rgba(0, 0, 0, 0.36);
-  --sd-text: #f8f2f5;
-  --sd-text-muted: rgba(244, 239, 243, 0.62);
-  --sd-text-dim: rgba(244, 239, 243, 0.56);
-  --sd-text-shadow: none;
-  --sd-accent: #efb7ca;
-  --sd-accent-ink: #19121e;
-  --sd-accent-rgb: 239, 183, 202;
-  --sd-node-bg: #1c1528;
-  --sd-switch-off: rgba(12, 10, 18, 0.72);
-  --sd-switch-knob-off: rgba(255, 255, 255, 0.55);
-  --sd-chip-bg: rgba(255, 255, 255, 0.04);
-  --sd-chip-border: rgba(255, 255, 255, 0.12);
-  --sd-footer-bg: var(--sd-accent);
-  --sd-footer-btn-bg: #1a1522;
-  --sd-option-bg: #1c1726;
-}
-
-/* Obsidian Dark (Neutral Charcoal) */
-#sd_overlay[data-theme="dark"] {
-  --sd-backdrop: rgba(0, 0, 0, 0.50);
-  --sd-panel-bg: rgba(20, 20, 24, 0.97);
-  --sd-panel-border: rgba(255, 255, 255, 0.11);
-  --sd-panel-shadow: 0 22px 60px rgba(0, 0, 0, 0.76);
-  --sd-panel-blur: blur(12px);
-  --sd-head-border: rgba(255, 255, 255, 0.08);
-  --sd-card-bg: rgba(30, 30, 36, 0.96);
-  --sd-card-border: rgba(255, 255, 255, 0.08);
-  --sd-subcard-bg: rgba(12, 12, 16, 0.72);
-  --sd-input-bg: rgba(10, 10, 14, 0.85);
-  --sd-text: #f4f4f7;
-  --sd-text-muted: rgba(228, 228, 236, 0.66);
-  --sd-text-dim: rgba(212, 212, 224, 0.58);
-  --sd-text-shadow: none;
-  --sd-accent: #c7d2fe;
-  --sd-accent-ink: #11131f;
-  --sd-accent-rgb: 199, 210, 254;
-  --sd-node-bg: #141418;
-  --sd-switch-off: rgba(8, 8, 10, 0.82);
-  --sd-switch-knob-off: rgba(255, 255, 255, 0.55);
-  --sd-chip-bg: rgba(255, 255, 255, 0.05);
-  --sd-chip-border: rgba(255, 255, 255, 0.12);
-  --sd-footer-bg: var(--sd-accent);
-  --sd-footer-btn-bg: #14141a;
-  --sd-option-bg: #1a1a21;
-}
-
-/* True AMOLED Pitch Black */
-#sd_overlay[data-theme="amoled"] {
-  --sd-backdrop: rgba(0, 0, 0, 0.66);
-  --sd-panel-bg: #000000;
-  --sd-panel-border: rgba(255, 255, 255, 0.16);
-  --sd-panel-shadow: 0 24px 64px rgba(0, 0, 0, 0.92);
-  --sd-panel-blur: none;
-  --sd-head-border: rgba(255, 255, 255, 0.12);
-  --sd-card-bg: #09090b;
-  --sd-card-border: rgba(255, 255, 255, 0.13);
-  --sd-subcard-bg: #000000;
-  --sd-input-bg: #050507;
-  --sd-text: #ffffff;
-  --sd-text-muted: rgba(255, 255, 255, 0.66);
-  --sd-text-dim: rgba(255, 255, 255, 0.58);
-  --sd-text-shadow: none;
-  --sd-accent: #f4f4f5;
-  --sd-accent-ink: #000000;
-  --sd-accent-rgb: 244, 244, 245;
-  --sd-node-bg: #000000;
-  --sd-switch-off: #121215;
-  --sd-switch-knob-off: rgba(255, 255, 255, 0.55);
-  --sd-chip-bg: #101014;
-  --sd-chip-border: rgba(255, 255, 255, 0.18);
-  --sd-footer-bg: var(--sd-accent);
-  --sd-footer-btn-bg: #000000;
-  --sd-option-bg: #0a0a0c;
-}
-
-/* Rose Quartz Glass */
-#sd_overlay[data-theme="rose"] {
-  --sd-backdrop: rgba(16, 4, 12, 0.28);
-  --sd-panel-bg: linear-gradient(165deg, rgba(66, 26, 46, 0.62) 0%, rgba(28, 12, 22, 0.72) 100%);
-  --sd-panel-border: rgba(var(--sd-accent-rgb), 0.30);
-  --sd-panel-shadow: 0 22px 58px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 220, 236, 0.26);
-  --sd-panel-blur: blur(12px) saturate(145%);
-  --sd-head-border: rgba(var(--sd-accent-rgb), 0.18);
-  --sd-card-bg: rgba(255, 190, 220, 0.065);
-  --sd-card-border: rgba(var(--sd-accent-rgb), 0.16);
-  --sd-subcard-bg: rgba(14, 5, 10, 0.34);
-  --sd-input-bg: rgba(12, 4, 9, 0.42);
-  --sd-text: #fff3f8;
-  --sd-text-muted: rgba(255, 228, 240, 0.74);
-  --sd-text-dim: rgba(255, 214, 232, 0.64);
-  --sd-text-shadow: none;
-  --sd-accent: #f9a8d4;
-  --sd-accent-ink: #240d1a;
-  --sd-accent-rgb: 249, 168, 212;
-  --sd-node-bg: #2a111f;
-  --sd-switch-off: rgba(18, 6, 13, 0.62);
-  --sd-switch-knob-off: rgba(255, 225, 238, 0.62);
-  --sd-chip-bg: rgba(255, 190, 220, 0.08);
-  --sd-chip-border: rgba(var(--sd-accent-rgb), 0.20);
-  --sd-footer-bg: var(--sd-accent);
-  --sd-footer-btn-bg: #250f1b;
-  --sd-option-bg: #28111e;
-}
-
-/* Frost Ice Cyan Glass */
-#sd_overlay[data-theme="ice"] {
-  --sd-backdrop: rgba(4, 12, 20, 0.26);
-  --sd-panel-bg: linear-gradient(160deg, rgba(16, 40, 62, 0.56) 0%, rgba(7, 16, 26, 0.68) 100%);
-  --sd-panel-border: rgba(var(--sd-accent-rgb), 0.32);
-  --sd-panel-shadow: 0 22px 58px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(190, 240, 255, 0.30);
-  --sd-panel-blur: blur(12px) saturate(145%);
-  --sd-head-border: rgba(var(--sd-accent-rgb), 0.18);
-  --sd-card-bg: rgba(125, 211, 252, 0.065);
-  --sd-card-border: rgba(var(--sd-accent-rgb), 0.17);
-  --sd-subcard-bg: rgba(4, 12, 20, 0.36);
-  --sd-input-bg: rgba(4, 10, 18, 0.44);
-  --sd-text: #f0faff;
-  --sd-text-muted: rgba(214, 240, 255, 0.76);
-  --sd-text-dim: rgba(196, 232, 252, 0.66);
-  --sd-text-shadow: none;
-  --sd-accent: #7dd3fc;
-  --sd-accent-ink: #071926;
-  --sd-accent-rgb: 125, 211, 252;
-  --sd-node-bg: #0c1d2c;
-  --sd-switch-off: rgba(5, 14, 22, 0.64);
-  --sd-switch-knob-off: rgba(208, 238, 255, 0.62);
-  --sd-chip-bg: rgba(125, 211, 252, 0.08);
-  --sd-chip-border: rgba(var(--sd-accent-rgb), 0.22);
-  --sd-footer-bg: var(--sd-accent);
-  --sd-footer-btn-bg: #0a1b28;
-  --sd-option-bg: #0d1d2b;
-}
-
-/* Clarity Modifiers */
-#sd_overlay[data-clarity="clear"] {
-  --sd-backdrop: rgba(0, 0, 0, 0.03);
-  --sd-panel-blur: blur(8px) saturate(135%);
-}
-#sd_overlay[data-theme="glass"][data-clarity="clear"] {
-  --sd-panel-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.02) 55%, rgba(12, 10, 20, 0.12) 100%);
-  --sd-card-bg: rgba(255, 255, 255, 0.045);
-  --sd-subcard-bg: rgba(0, 0, 0, 0.14);
-}
-#sd_overlay[data-theme="glass"][data-clarity="solid"] {
-  --sd-panel-bg: linear-gradient(160deg, rgba(26, 22, 34, 0.78) 0%, rgba(14, 12, 22, 0.86) 100%);
-  --sd-card-bg: rgba(255, 255, 255, 0.08);
-  --sd-subcard-bg: rgba(0, 0, 0, 0.30);
-}
-#sd_overlay[data-theme="amoled"][data-clarity="clear"] {
-  --sd-panel-bg: rgba(0, 0, 0, 0.82);
-  --sd-panel-blur: blur(12px);
-}
-#sd_overlay[data-theme="dark"][data-clarity="clear"] {
-  --sd-panel-bg: rgba(18, 18, 22, 0.76);
-  --sd-panel-blur: blur(14px);
-}
-#sd_overlay[data-theme="plum"][data-clarity="clear"] {
-  --sd-panel-bg: linear-gradient(180deg, rgba(30, 22, 42, 0.72) 0%, rgba(18, 15, 26, 0.78) 100%);
-  --sd-panel-blur: blur(12px) saturate(135%);
-}
-#sd_overlay[data-clarity="solid"]:not([data-theme="glass"]) {
-  --sd-panel-blur: blur(6px);
-}
-#sd_overlay[data-theme="amoled"][data-clarity="solid"] {
-  --sd-panel-blur: none;
-}
-
 /* ---------- Chat Top-Bar Button ---------- */
 #sd_topbar_btn {
   position: relative !important;
@@ -408,8 +156,8 @@ const STYLE_CSS = `
 }
 #sd_topbar_btn:active { transform: scale(0.92) !important; }
 #sd_topbar_btn.open {
-  background: rgba(var(--sd-accent-rgb), 0.22) !important;
-  color: var(--sd-accent) !important;
+  background: rgba(239, 183, 202, 0.2) !important;
+  color: #f8dce5 !important;
 }
 #sd_topbar_btn .sd-tb-badge {
   position: absolute !important;
@@ -419,8 +167,8 @@ const STYLE_CSS = `
   height: 14px !important;
   padding: 0 3.5px !important;
   border-radius: 999px !important;
-  background: var(--sd-accent) !important;
-  color: var(--sd-accent-ink) !important;
+  background: #efb7ca !important;
+  color: #19121e !important;
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif !important;
   font-size: 9px !important;
   font-weight: 900 !important;
@@ -436,8 +184,8 @@ const STYLE_CSS = `
   width: 6px !important;
   height: 6px !important;
   border-radius: 50% !important;
-  background: var(--sd-accent) !important;
-  box-shadow: 0 0 6px rgba(var(--sd-accent-rgb), 0.9) !important;
+  background: #efb7ca !important;
+  box-shadow: 0 0 6px rgba(239, 183, 202, 0.85) !important;
   pointer-events: none !important;
 }
 
@@ -446,12 +194,12 @@ const STYLE_CSS = `
   position: fixed !important;
   inset: 0 !important;
   z-index: 41050 !important;
-  background: var(--sd-backdrop) !important;
+  background: rgba(8, 6, 14, 0.44) !important;
   opacity: 0 !important;
   pointer-events: none !important;
   transition: opacity 0.18s ease !important;
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif !important;
-  color: var(--sd-text) !important;
+  color: #f4eff3 !important;
 }
 #sd_overlay.open {
   opacity: 1 !important;
@@ -461,10 +209,6 @@ const STYLE_CSS = `
   box-sizing: border-box !important;
   margin: 0;
   padding: 0;
-}
-#sd_overlay select option {
-  background: var(--sd-option-bg) !important;
-  color: var(--sd-text) !important;
 }
 
 #sd_overlay .sd-dropdown {
@@ -476,18 +220,17 @@ const STYLE_CSS = `
   display: flex !important;
   flex-direction: column !important;
   border-radius: 22px !important;
-  background: var(--sd-panel-bg) !important;
-  backdrop-filter: var(--sd-panel-blur) !important;
-  -webkit-backdrop-filter: var(--sd-panel-blur) !important;
-  border: 1px solid var(--sd-panel-border) !important;
-  box-shadow: var(--sd-panel-shadow) !important;
-  text-shadow: var(--sd-text-shadow) !important;
-  z-index: 41051 !important;
+  background: linear-gradient(180deg, rgba(30, 22, 42, 0.96) 0%, rgba(18, 15, 26, 0.98) 100%) !important;
+  backdrop-filter: blur(12px) saturate(135%) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(135%) !important;
+  border: 1px solid rgba(239, 183, 202, 0.24) !important;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.03) inset !important;
   overflow: hidden !important;
-  transform: none !important;
+  transform: translateY(-8px) scale(0.975) !important;
+  transform-origin: top right !important;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
-#sd_overlay.open .sd-dropdown { pointer-events: auto !important; }
-#sd_overlay button:active, #sd_overlay [role="button"]:active { opacity: 0.72 !important; }
+#sd_overlay.open .sd-dropdown { transform: translateY(0) scale(1) !important; }
 
 /* Header Strip */
 #sd_overlay .sd-head {
@@ -495,9 +238,8 @@ const STYLE_CSS = `
   align-items: center !important;
   justify-content: space-between !important;
   padding: 11px 14px 9px !important;
-  border-bottom: 1px solid var(--sd-head-border) !important;
+  border-bottom: 1px solid rgba(239, 183, 202, 0.14) !important;
   flex: none !important;
-  gap: 8px !important;
 }
 #sd_overlay .sd-head-left {
   display: flex !important;
@@ -505,18 +247,12 @@ const STYLE_CSS = `
   gap: 8px !important;
   min-width: 0 !important;
 }
-#sd_overlay .sd-head-right {
-  display: flex !important;
-  align-items: center !important;
-  gap: 6px !important;
-  flex: none !important;
-}
 #sd_overlay .sd-title {
   font-size: 13px !important;
   font-weight: 800 !important;
   letter-spacing: 0.06em !important;
   text-transform: uppercase !important;
-  color: var(--sd-text) !important;
+  color: #f8f2f5 !important;
 }
 #sd_overlay .sd-chip-meta {
   font-size: 9px !important;
@@ -525,109 +261,23 @@ const STYLE_CSS = `
   text-transform: uppercase !important;
   padding: 2px 7px !important;
   border-radius: 999px !important;
-  background: rgba(var(--sd-accent-rgb), 0.16) !important;
-  border: 1px solid rgba(var(--sd-accent-rgb), 0.34) !important;
-  color: var(--sd-accent) !important;
+  background: rgba(239, 183, 202, 0.14) !important;
+  border: 1px solid rgba(239, 183, 202, 0.28) !important;
+  color: #f3c4d3 !important;
   flex: none !important;
 }
-#sd_overlay .sd-close,
-#sd_overlay .sd-theme-btn {
+#sd_overlay .sd-close {
   width: 28px !important;
   height: 28px !important;
   border-radius: 9px !important;
-  border: 1px solid var(--sd-card-border) !important;
-  background: var(--sd-chip-bg) !important;
-  color: var(--sd-text) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  color: #efe7ec !important;
   display: grid !important;
   place-items: center !important;
   cursor: pointer !important;
   flex: none !important;
 }
-#sd_overlay .sd-theme-btn.on {
-  background: rgba(var(--sd-accent-rgb), 0.24) !important;
-  border-color: var(--sd-accent) !important;
-  color: var(--sd-accent) !important;
-}
-
-/* Inline Theme Strip */
-#sd_overlay .sd-theme-strip {
-  display: flex !important;
-  flex-direction: column !important;
-  gap: 8px !important;
-  margin: 8px 12px 0 !important;
-  padding: 9px 10px !important;
-  border-radius: 14px !important;
-  background: var(--sd-subcard-bg) !important;
-  border: 1px solid var(--sd-card-border) !important;
-  flex: none !important;
-}
-#sd_overlay .sd-theme-grid {
-  display: grid !important;
-  grid-template-columns: repeat(3, 1fr) !important;
-  gap: 5px !important;
-}
-#sd_overlay .sd-theme-pill {
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: flex-start !important;
-  gap: 6px !important;
-  padding: 5px 7px !important;
-  border-radius: 9px !important;
-  border: 1px solid var(--sd-chip-border) !important;
-  background: var(--sd-chip-bg) !important;
-  color: var(--sd-text-muted) !important;
-  font-size: 10px !important;
-  font-weight: 700 !important;
-  cursor: pointer !important;
-  white-space: nowrap !important;
-}
-#sd_overlay .sd-theme-pill.on {
-  border-color: var(--sd-accent) !important;
-  background: rgba(var(--sd-accent-rgb), 0.2) !important;
-  color: var(--sd-text) !important;
-}
-#sd_overlay .sd-swatch {
-  width: 12px !important;
-  height: 12px !important;
-  border-radius: 50% !important;
-  border: 1px solid rgba(255, 255, 255, 0.35) !important;
-  flex: none !important;
-}
-#sd_overlay .sd-dot-row {
-  display: flex !important;
-  align-items: center !important;
-  gap: 6px !important;
-}
-#sd_overlay .sd-accent-dot {
-  width: 18px !important;
-  height: 18px !important;
-  border-radius: 50% !important;
-  border: 1.5px solid rgba(255, 255, 255, 0.3) !important;
-  cursor: pointer !important;
-  flex: none !important;
-  padding: 0 !important;
-  background: transparent !important;
-}
-#sd_overlay .sd-accent-dot.on {
-  transform: scale(1.16) !important;
-  border-color: #ffffff !important;
-  box-shadow: 0 0 0 2px rgba(var(--sd-accent-rgb), 0.45) !important;
-}
-#sd_overlay .sd-color-pick {
-  width: 22px !important;
-  height: 22px !important;
-  border-radius: 50% !important;
-  border: 1px solid var(--sd-chip-border) !important;
-  background: transparent !important;
-  padding: 0 !important;
-  cursor: pointer !important;
-  overflow: hidden !important;
-  flex: none !important;
-  -webkit-appearance: none !important;
-  appearance: none !important;
-}
-#sd_overlay .sd-color-pick::-webkit-color-swatch-wrapper { padding: 0 !important; }
-#sd_overlay .sd-color-pick::-webkit-color-swatch { border: 0 !important; border-radius: 50% !important; }
 
 /* Warning Banner */
 #sd_overlay .sd-warn {
@@ -635,13 +285,12 @@ const STYLE_CSS = `
   margin: 8px 12px 0 !important;
   padding: 7px 10px !important;
   border-radius: 10px !important;
-  background: rgba(248, 113, 113, 0.16) !important;
-  border: 1px solid rgba(248, 113, 113, 0.44) !important;
+  background: rgba(248, 113, 113, 0.14) !important;
+  border: 1px solid rgba(248, 113, 113, 0.42) !important;
   color: #fecaca !important;
   font-size: 10.5px !important;
   line-height: 1.35 !important;
   flex: none !important;
-  text-shadow: none !important;
 }
 #sd_overlay .sd-warn.show { display: block !important; }
 
@@ -671,7 +320,7 @@ const STYLE_CSS = `
   top: 0 !important;
   bottom: 0 !important;
   width: 1px !important;
-  background: var(--sd-rail) !important;
+  background: rgba(239, 183, 202, 0.42) !important;
   pointer-events: none !important;
 }
 #sd_overlay .sd-sec.first.side-left::before { top: 15px !important; }
@@ -682,7 +331,7 @@ const STYLE_CSS = `
   top: 0 !important;
   bottom: 0 !important;
   width: 1px !important;
-  background: var(--sd-rail) !important;
+  background: rgba(239, 183, 202, 0.42) !important;
   pointer-events: none !important;
 }
 
@@ -692,8 +341,8 @@ const STYLE_CSS = `
   width: 10px !important;
   height: 10px !important;
   border-radius: 50% !important;
-  background: var(--sd-node-bg) !important;
-  border: 1.5px solid var(--sd-rail) !important;
+  background: #1c1528 !important;
+  border: 1.5px solid rgba(239, 183, 202, 0.72) !important;
   pointer-events: none !important;
   z-index: 2 !important;
   transition: background 0.16s ease, box-shadow 0.16s ease !important;
@@ -702,9 +351,9 @@ const STYLE_CSS = `
 #sd_overlay .sd-sec.side-right .sd-node { right: 0.5px !important; }
 #sd_overlay .sd-sec.open .sd-node,
 #sd_overlay .sd-sec.active .sd-node {
-  background: var(--sd-accent) !important;
-  border-color: var(--sd-text) !important;
-  box-shadow: 0 0 9px rgba(var(--sd-accent-rgb), 0.7) !important;
+  background: #efb7ca !important;
+  border-color: #fdeaf0 !important;
+  box-shadow: 0 0 8px rgba(239, 183, 202, 0.65) !important;
 }
 
 #sd_overlay .sd-elbow {
@@ -722,34 +371,34 @@ const STYLE_CSS = `
 }
 #sd_overlay .sd-elbow.l2r::before {
   left: 0 !important; top: 0 !important;
-  border-left: 1px solid var(--sd-rail) !important;
-  border-bottom: 1px solid var(--sd-rail) !important;
+  border-left: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-bottom: 1px solid rgba(239, 183, 202, 0.42) !important;
   border-bottom-left-radius: 12px !important;
 }
 #sd_overlay .sd-elbow.l2r::after {
   right: 0 !important; bottom: 0 !important;
-  border-right: 1px solid var(--sd-rail) !important;
-  border-top: 1px solid var(--sd-rail) !important;
+  border-right: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-top: 1px solid rgba(239, 183, 202, 0.42) !important;
   border-top-right-radius: 12px !important;
 }
 #sd_overlay .sd-elbow.r2l::before {
   right: 0 !important; top: 0 !important;
-  border-right: 1px solid var(--sd-rail) !important;
-  border-bottom: 1px solid var(--sd-rail) !important;
+  border-right: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-bottom: 1px solid rgba(239, 183, 202, 0.42) !important;
   border-bottom-right-radius: 12px !important;
 }
 #sd_overlay .sd-elbow.r2l::after {
   left: 0 !important; bottom: 0 !important;
-  border-left: 1px solid var(--sd-rail) !important;
-  border-top: 1px solid var(--sd-rail) !important;
+  border-left: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-top: 1px solid rgba(239, 183, 202, 0.42) !important;
   border-top-left-radius: 12px !important;
 }
 #sd_overlay .sd-tail {
   position: relative !important;
   height: 12px !important;
   margin-left: 5px !important;
-  border-left: 1px solid var(--sd-rail) !important;
-  border-bottom: 1px solid var(--sd-rail) !important;
+  border-left: 1px solid rgba(239, 183, 202, 0.45) !important;
+  border-bottom: 1px solid rgba(239, 183, 202, 0.35) !important;
   border-bottom-left-radius: 10px !important;
   width: 24px !important;
   pointer-events: none !important;
@@ -773,15 +422,14 @@ const STYLE_CSS = `
   width: 30px !important;
   height: 28px !important;
   border-radius: 9px !important;
-  background: var(--sd-accent) !important;
-  color: var(--sd-accent-ink) !important;
+  background: #efb7ca !important;
+  color: #19121e !important;
   font-size: 11px !important;
   font-weight: 900 !important;
   letter-spacing: 0.02em !important;
   display: grid !important;
   place-items: center !important;
   flex: none !important;
-  text-shadow: none !important;
 }
 #sd_overlay .sd-sec-titles {
   display: flex !important;
@@ -795,14 +443,14 @@ const STYLE_CSS = `
   font-weight: 800 !important;
   letter-spacing: 0.05em !important;
   text-transform: uppercase !important;
-  color: var(--sd-text) !important;
+  color: #faf5f8 !important;
   line-height: 1.1 !important;
 }
 #sd_overlay .sd-sec-sub {
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.02em !important;
-  color: var(--sd-text-dim) !important;
+  color: rgba(244, 239, 243, 0.56) !important;
   white-space: nowrap !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
@@ -812,18 +460,18 @@ const STYLE_CSS = `
   font-weight: 800 !important;
   padding: 2px 7px !important;
   border-radius: 999px !important;
-  background: rgba(var(--sd-accent-rgb), 0.18) !important;
-  color: var(--sd-accent) !important;
-  border: 1px solid rgba(var(--sd-accent-rgb), 0.36) !important;
+  background: rgba(239, 183, 202, 0.16) !important;
+  color: #f4cdd9 !important;
+  border: 1px solid rgba(239, 183, 202, 0.3) !important;
   flex: none !important;
 }
 #sd_overlay .sd-plus {
   width: 26px !important;
   height: 26px !important;
   border-radius: 8px !important;
-  background: var(--sd-chip-bg) !important;
-  border: 1px solid var(--sd-chip-border) !important;
-  color: var(--sd-text) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  color: #f4eff3 !important;
   display: grid !important;
   place-items: center !important;
   flex: none !important;
@@ -831,9 +479,9 @@ const STYLE_CSS = `
 }
 #sd_overlay .sd-sec.open .sd-plus {
   transform: rotate(45deg) !important;
-  background: rgba(var(--sd-accent-rgb), 0.24) !important;
-  border-color: rgba(var(--sd-accent-rgb), 0.56) !important;
-  color: var(--sd-text) !important;
+  background: rgba(239, 183, 202, 0.2) !important;
+  border-color: rgba(239, 183, 202, 0.48) !important;
+  color: #fdeaf0 !important;
 }
 
 #sd_overlay .sd-sec-body {
@@ -842,8 +490,8 @@ const STYLE_CSS = `
   gap: 8px !important;
   padding: 10px !important;
   border-radius: 14px !important;
-  background: var(--sd-card-bg) !important;
-  border: 1px solid var(--sd-card-border) !important;
+  background: rgba(28, 25, 36, 0.94) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
 }
 #sd_overlay .sd-sec.open .sd-sec-body { display: flex !important; }
 
@@ -865,17 +513,17 @@ const STYLE_CSS = `
   font-weight: 800 !important;
   letter-spacing: 0.07em !important;
   text-transform: uppercase !important;
-  color: var(--sd-text-dim) !important;
+  color: rgba(244, 239, 243, 0.56) !important;
 }
 #sd_overlay .sd-sub {
   font-size: 10.5px !important;
   line-height: 1.35 !important;
-  color: var(--sd-text-muted) !important;
+  color: rgba(244, 239, 243, 0.62) !important;
 }
 #sd_overlay .sd-mini-title {
   font-size: 12px !important;
   font-weight: 700 !important;
-  color: var(--sd-text) !important;
+  color: #faf5f8 !important;
 }
 #sd_overlay .sd-dimmed {
   opacity: 0.42 !important;
@@ -888,18 +536,18 @@ const STYLE_CSS = `
   text-transform: uppercase !important;
   padding: 1.5px 6px !important;
   border-radius: 999px !important;
-  background: rgba(var(--sd-accent-rgb), 0.14) !important;
-  border: 1px solid rgba(var(--sd-accent-rgb), 0.3) !important;
-  color: var(--sd-text) !important;
+  background: rgba(186, 174, 255, 0.14) !important;
+  border: 1px solid rgba(186, 174, 255, 0.3) !important;
+  color: #dcd5ff !important;
 }
 
-/* Switch */
+/* Pastel-Pink Switch */
 #sd_overlay .sd-switch {
   width: 40px !important;
   height: 22px !important;
   border-radius: 999px !important;
-  border: 1px solid var(--sd-chip-border) !important;
-  background: var(--sd-switch-off) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  background: rgba(12, 10, 18, 0.72) !important;
   position: relative !important;
   cursor: pointer !important;
   flex: none !important;
@@ -913,16 +561,16 @@ const STYLE_CSS = `
   width: 16px !important;
   height: 16px !important;
   border-radius: 50% !important;
-  background: var(--sd-switch-knob-off) !important;
+  background: rgba(255, 255, 255, 0.55) !important;
   transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease !important;
 }
 #sd_overlay .sd-switch.on {
-  background: var(--sd-accent) !important;
-  border-color: var(--sd-accent) !important;
+  background: #efb7ca !important;
+  border-color: #fdeaf0 !important;
 }
 #sd_overlay .sd-switch.on::after {
   transform: translateX(18px) !important;
-  background: var(--sd-accent-ink) !important;
+  background: #19121e !important;
 }
 
 /* Segmented Controls */
@@ -931,9 +579,9 @@ const STYLE_CSS = `
   flex: 1 1 0 !important;
   padding: 5px 3px !important;
   border-radius: 8px !important;
-  border: 1px solid var(--sd-chip-border) !important;
-  background: var(--sd-chip-bg) !important;
-  color: var(--sd-text-muted) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  color: rgba(244, 239, 243, 0.72) !important;
   font-size: 10px !important;
   font-weight: 700 !important;
   cursor: pointer !important;
@@ -941,18 +589,17 @@ const STYLE_CSS = `
   white-space: nowrap !important;
 }
 #sd_overlay .sd-seg-btn.on {
-  background: var(--sd-accent) !important;
-  border-color: var(--sd-accent) !important;
-  color: var(--sd-accent-ink) !important;
-  text-shadow: none !important;
+  background: #efb7ca !important;
+  border-color: #efb7ca !important;
+  color: #19121e !important;
 }
 
 /* Smart World Dice Box */
 #sd_overlay .sd-clock-box {
   padding: 8px 9px !important;
   border-radius: 10px !important;
-  background: var(--sd-subcard-bg) !important;
-  border: 1px solid var(--sd-card-border) !important;
+  background: rgba(0, 0, 0, 0.28) !important;
+  border: 1px solid rgba(239, 183, 202, 0.16) !important;
   display: flex !important;
   flex-direction: column !important;
   gap: 6px !important;
@@ -964,23 +611,22 @@ const STYLE_CSS = `
   letter-spacing: 0.05em !important;
   padding: 2px 6px !important;
   border-radius: 6px !important;
-  background: var(--sd-chip-bg) !important;
-  border: 1px solid var(--sd-chip-border) !important;
-  color: var(--sd-text) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: rgba(244, 239, 243, 0.8) !important;
   flex: none !important;
 }
-#sd_overlay .sd-scene-tag.quiet { background: rgba(186, 174, 255, 0.24) !important; color: #ece8ff !important; }
-#sd_overlay .sd-scene-tag.public { background: rgba(var(--sd-accent-rgb), 0.24) !important; color: var(--sd-text) !important; }
-#sd_overlay .sd-scene-tag.transit { background: rgba(125, 211, 252, 0.22) !important; color: #e0f2fe !important; }
-#sd_overlay .sd-scene-tag.idle { background: rgba(253, 224, 71, 0.18) !important; color: #fef08a !important; }
+#sd_overlay .sd-scene-tag.quiet { background: rgba(186, 174, 255, 0.2) !important; color: #e4dfff !important; }
+#sd_overlay .sd-scene-tag.public { background: rgba(239, 183, 202, 0.2) !important; color: #f8dce5 !important; }
+#sd_overlay .sd-scene-tag.transit { background: rgba(125, 211, 252, 0.18) !important; color: #bae6fd !important; }
+#sd_overlay .sd-scene-tag.idle { background: rgba(253, 224, 71, 0.14) !important; color: #fef08a !important; }
 
 #sd_overlay .sd-beat-grid { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 5px !important; }
 #sd_overlay .sd-pulse-chip {
   padding: 6px 7px !important;
   border-radius: 8px !important;
-  border: 1px solid var(--sd-chip-border) !important;
-  background: var(--sd-chip-bg) !important;
-  color: var(--sd-text) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  background: rgba(255, 255, 255, 0.035) !important;
+  color: rgba(244, 239, 243, 0.78) !important;
   cursor: pointer !important;
   text-align: left !important;
   display: flex !important;
@@ -995,41 +641,40 @@ const STYLE_CSS = `
   width: 100% !important;
 }
 #sd_overlay .sd-pulse-chip .sd-b-top { font-size: 10.5px !important; font-weight: 800 !important; }
-#sd_overlay .sd-pulse-chip .sd-b-pct { font-size: 9px !important; font-weight: 800 !important; color: var(--sd-accent) !important; }
-#sd_overlay .sd-pulse-chip .sd-b-sub { font-size: 9px !important; color: var(--sd-text-muted) !important; }
+#sd_overlay .sd-pulse-chip .sd-b-pct { font-size: 9px !important; font-weight: 800 !important; color: #efb7ca !important; }
+#sd_overlay .sd-pulse-chip .sd-b-sub { font-size: 9px !important; opacity: 0.68 !important; }
 #sd_overlay .sd-pulse-chip.held { opacity: 0.45 !important; }
+#sd_overlay .sd-pulse-chip.held .sd-b-pct { color: #dcd5ff !important; }
 #sd_overlay .sd-pulse-chip.forced {
-  border-color: var(--sd-accent) !important;
-  background: var(--sd-accent) !important;
-  color: var(--sd-accent-ink) !important;
-  text-shadow: none !important;
+  border-color: #efb7ca !important;
+  background: #efb7ca !important;
+  color: #19121e !important;
 }
 #sd_overlay .sd-pulse-chip.forced .sd-b-pct,
-#sd_overlay .sd-pulse-chip.forced .sd-b-sub { color: var(--sd-accent-ink) !important; opacity: 0.85 !important; }
+#sd_overlay .sd-pulse-chip.forced .sd-b-sub { color: #19121e !important; opacity: 0.85 !important; }
 
 #sd_overlay .sd-action-btn {
   padding: 5px 9px !important;
   border-radius: 9px !important;
-  border: 1px solid rgba(var(--sd-accent-rgb), 0.5) !important;
-  background: rgba(var(--sd-accent-rgb), 0.16) !important;
-  color: var(--sd-text) !important;
+  border: 1px solid rgba(239, 183, 202, 0.45) !important;
+  background: rgba(239, 183, 202, 0.14) !important;
+  color: #f8dce5 !important;
   font-size: 10px !important;
   font-weight: 800 !important;
   cursor: pointer !important;
   flex: none !important;
 }
 #sd_overlay .sd-action-btn.on {
-  background: var(--sd-accent) !important;
-  border-color: var(--sd-accent) !important;
-  color: var(--sd-accent-ink) !important;
-  text-shadow: none !important;
+  background: #efb7ca !important;
+  border-color: #efb7ca !important;
+  color: #19121e !important;
 }
 #sd_overlay .sd-ghost-btn {
   padding: 3.5px 7px !important;
   border-radius: 999px !important;
-  border: 1px solid rgba(var(--sd-accent-rgb), 0.36) !important;
-  background: rgba(var(--sd-accent-rgb), 0.12) !important;
-  color: var(--sd-text) !important;
+  border: 1px solid rgba(239, 183, 202, 0.34) !important;
+  background: rgba(239, 183, 202, 0.1) !important;
+  color: #f4cdd9 !important;
   font-size: 9.5px !important;
   font-weight: 800 !important;
   cursor: pointer !important;
@@ -1037,23 +682,22 @@ const STYLE_CSS = `
   white-space: nowrap !important;
 }
 #sd_overlay .sd-ghost-btn.on {
-  background: var(--sd-accent) !important;
-  border-color: var(--sd-accent) !important;
-  color: var(--sd-accent-ink) !important;
-  text-shadow: none !important;
+  background: #efb7ca !important;
+  border-color: #efb7ca !important;
+  color: #19121e !important;
 }
 #sd_overlay .sd-ghost-btn.off {
-  border-color: var(--sd-chip-border) !important;
-  background: var(--sd-chip-bg) !important;
-  color: var(--sd-text-muted) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  color: rgba(244, 239, 243, 0.56) !important;
 }
 #sd_overlay .sd-ghost-btn.danger {
-  border-color: rgba(248, 113, 113, 0.44) !important;
-  background: rgba(248, 113, 113, 0.14) !important;
+  border-color: rgba(248, 113, 113, 0.38) !important;
+  background: rgba(248, 113, 113, 0.12) !important;
   color: #fecaca !important;
 }
 
-/* Cast Chips */
+/* Cast Chips (Compact view when List is closed) */
 #sd_overlay .sd-cast-chip {
   display: inline-flex !important;
   align-items: center !important;
@@ -1064,22 +708,24 @@ const STYLE_CSS = `
   font-size: 10.5px !important;
   font-weight: 700 !important;
   cursor: pointer !important;
-  border: 1px solid var(--sd-chip-border) !important;
-  background: var(--sd-chip-bg) !important;
-  color: var(--sd-text) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  color: rgba(244, 239, 243, 0.78) !important;
 }
 #sd_overlay .sd-cast-chip.active {
-  background: var(--sd-accent) !important;
-  border-color: var(--sd-accent) !important;
-  color: var(--sd-accent-ink) !important;
-  text-shadow: none !important;
+  background: #efb7ca !important;
+  border-color: #efb7ca !important;
+  color: #19121e !important;
 }
 #sd_overlay .sd-cast-chip.offscreen {
-  border-color: rgba(var(--sd-accent-rgb), 0.48) !important;
-  background: rgba(var(--sd-accent-rgb), 0.14) !important;
-  color: var(--sd-text) !important;
+  border-color: rgba(239, 183, 202, 0.48) !important;
+  background: rgba(239, 183, 202, 0.12) !important;
+  color: #f6d4df !important;
 }
-#sd_overlay .sd-cast-chip.muted { opacity: 0.46 !important; text-decoration: line-through !important; }
+#sd_overlay .sd-cast-chip.muted {
+  opacity: 0.45 !important;
+  text-decoration: line-through !important;
+}
 #sd_overlay .sd-auto-tag {
   font-size: 7.5px !important;
   font-weight: 900 !important;
@@ -1087,8 +733,8 @@ const STYLE_CSS = `
   text-transform: uppercase !important;
   padding: 1px 4px !important;
   border-radius: 4px !important;
-  background: rgba(186, 174, 255, 0.24) !important;
-  color: #ede9ff !important;
+  background: rgba(186, 174, 255, 0.22) !important;
+  color: #e4dfff !important;
 }
 #sd_overlay .sd-pin-tag {
   font-size: 7.5px !important;
@@ -1097,21 +743,21 @@ const STYLE_CSS = `
   text-transform: uppercase !important;
   padding: 1px 4px !important;
   border-radius: 4px !important;
-  background: rgba(var(--sd-accent-rgb), 0.24) !important;
-  color: var(--sd-text) !important;
+  background: rgba(239, 183, 202, 0.22) !important;
+  color: #f8dce5 !important;
 }
 #sd_overlay .sd-cast-chip.active .sd-auto-tag,
 #sd_overlay .sd-cast-chip.active .sd-pin-tag {
-  background: rgba(0, 0, 0, 0.18) !important;
-  color: var(--sd-accent-ink) !important;
+  background: rgba(25, 18, 30, 0.2) !important;
+  color: #19121e !important;
 }
-#sd_overlay .sd-cast-state { font-size: 8.5px !important; font-weight: 900 !important; text-transform: uppercase !important; opacity: 0.85 !important; }
+#sd_overlay .sd-cast-state { font-size: 8.5px !important; font-weight: 900 !important; text-transform: uppercase !important; opacity: 0.8 !important; }
 #sd_overlay .sd-x {
   width: 16px !important;
   height: 16px !important;
   border-radius: 50% !important;
   border: 0 !important;
-  background: rgba(0, 0, 0, 0.22) !important;
+  background: rgba(0, 0, 0, 0.2) !important;
   color: inherit !important;
   font-size: 11px !important;
   line-height: 16px !important;
@@ -1120,21 +766,21 @@ const STYLE_CSS = `
   flex: none !important;
 }
 
-/* Inline NPC List Panel */
+/* ---------- Inline Expandable Scanned & Pinned NPC List ---------- */
 #sd_overlay .sd-npc-panel {
   display: none !important;
   flex-direction: column !important;
   gap: 7px !important;
   padding: 8px !important;
   border-radius: 11px !important;
-  background: var(--sd-subcard-bg) !important;
-  border: 1px solid rgba(var(--sd-accent-rgb), 0.24) !important;
+  background: rgba(0, 0, 0, 0.3) !important;
+  border: 1px solid rgba(239, 183, 202, 0.22) !important;
 }
 #sd_overlay .sd-npc-panel.open { display: flex !important; }
 #sd_overlay .sd-npc-list-meta {
   font-size: 9.5px !important;
-  line-height: 1.32 !important;
-  color: var(--sd-text-muted) !important;
+  line-height: 1.3 !important;
+  color: rgba(244, 239, 243, 0.58) !important;
 }
 #sd_overlay .sd-npc-card {
   display: flex !important;
@@ -1142,12 +788,12 @@ const STYLE_CSS = `
   gap: 5px !important;
   padding: 7px 8px !important;
   border-radius: 10px !important;
-  background: var(--sd-chip-bg) !important;
-  border: 1px solid var(--sd-chip-border) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
 }
 #sd_overlay .sd-npc-card.editing {
-  background: rgba(var(--sd-accent-rgb), 0.1) !important;
-  border-color: rgba(var(--sd-accent-rgb), 0.48) !important;
+  background: rgba(239, 183, 202, 0.07) !important;
+  border-color: rgba(239, 183, 202, 0.42) !important;
 }
 #sd_overlay .sd-npc-card-top {
   display: flex !important;
@@ -1166,7 +812,7 @@ const STYLE_CSS = `
 #sd_overlay .sd-npc-name {
   font-size: 11.5px !important;
   font-weight: 800 !important;
-  color: var(--sd-text) !important;
+  color: #faf5f8 !important;
 }
 #sd_overlay .sd-npc-status-pill {
   white-space: nowrap !important;
@@ -1175,32 +821,50 @@ const STYLE_CSS = `
   text-transform: uppercase !important;
   padding: 1.5px 6px !important;
   border-radius: 999px !important;
-  border: 1px solid var(--sd-chip-border) !important;
-  background: var(--sd-chip-bg) !important;
-  color: var(--sd-text) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: rgba(244, 239, 243, 0.8) !important;
   cursor: pointer !important;
 }
 #sd_overlay .sd-npc-status-pill.active {
-  background: var(--sd-accent) !important;
-  border-color: var(--sd-accent) !important;
-  color: var(--sd-accent-ink) !important;
-  text-shadow: none !important;
+  background: #efb7ca !important;
+  border-color: #efb7ca !important;
+  color: #19121e !important;
 }
 #sd_overlay .sd-npc-status-pill.offscreen {
-  background: rgba(var(--sd-accent-rgb), 0.16) !important;
-  border-color: rgba(var(--sd-accent-rgb), 0.42) !important;
-  color: var(--sd-text) !important;
+  background: rgba(239, 183, 202, 0.14) !important;
+  border-color: rgba(239, 183, 202, 0.42) !important;
+  color: #f6d4df !important;
 }
-#sd_overlay .sd-npc-status-pill.muted { opacity: 0.52 !important; text-decoration: line-through !important; }
-#sd_overlay .sd-npc-actions { display: flex !important; align-items: center !important; gap: 4px !important; flex: none !important; }
-#sd_overlay .sd-npc-detail { font-size: 9.5px !important; line-height: 1.32 !important; color: var(--sd-text-muted) !important; word-break: break-word !important; }
-#sd_overlay .sd-npc-snippet { font-size: 9px !important; line-height: 1.28 !important; color: var(--sd-text-dim) !important; font-style: italic !important; word-break: break-word !important; }
+#sd_overlay .sd-npc-status-pill.muted {
+  opacity: 0.52 !important;
+  text-decoration: line-through !important;
+}
+#sd_overlay .sd-npc-actions {
+  display: flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  flex: none !important;
+}
+#sd_overlay .sd-npc-detail {
+  font-size: 9.5px !important;
+  line-height: 1.32 !important;
+  color: rgba(244, 239, 243, 0.64) !important;
+  word-break: break-word !important;
+}
+#sd_overlay .sd-npc-snippet {
+  font-size: 9px !important;
+  line-height: 1.28 !important;
+  color: rgba(220, 213, 255, 0.72) !important;
+  font-style: italic !important;
+  word-break: break-word !important;
+}
 #sd_overlay .sd-dismissed-box {
   display: flex !important;
   flex-direction: column !important;
   gap: 4px !important;
   padding-top: 6px !important;
-  border-top: 1px dashed var(--sd-card-border) !important;
+  border-top: 1px dashed rgba(255, 255, 255, 0.1) !important;
 }
 
 /* Forms & Inputs */
@@ -1210,24 +874,22 @@ const STYLE_CSS = `
   gap: 6px !important;
   padding: 8px !important;
   border-radius: 10px !important;
-  background: var(--sd-subcard-bg) !important;
-  border: 1px dashed rgba(var(--sd-accent-rgb), 0.36) !important;
+  background: rgba(0, 0, 0, 0.26) !important;
+  border: 1px dashed rgba(239, 183, 202, 0.34) !important;
 }
 #sd_overlay .sd-form.open { display: flex !important; }
 #sd_overlay .sd-input {
   width: 100% !important;
   padding: 6px 9px !important;
   border-radius: 9px !important;
-  border: 1px solid var(--sd-chip-border) !important;
-  background: var(--sd-input-bg) !important;
-  color: var(--sd-text) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  background: rgba(0, 0, 0, 0.36) !important;
+  color: #fff !important;
   font-family: inherit !important;
   font-size: 11.5px !important;
   outline: none !important;
-  text-shadow: none !important;
 }
-#sd_overlay .sd-input:focus { border-color: var(--sd-accent) !important; }
-#sd_overlay .sd-input::placeholder { color: var(--sd-text-dim) !important; }
+#sd_overlay .sd-input:focus { border-color: rgba(239, 183, 202, 0.72) !important; }
 #sd_overlay .sd-icon-inp { width: 42px !important; text-align: center !important; flex: none !important; }
 
 /* Dials Grid */
@@ -1237,20 +899,28 @@ const STYLE_CSS = `
   text-align: left !important;
   padding: 8px 8px !important;
   border-radius: 10px !important;
-  border: 1px solid var(--sd-chip-border) !important;
-  background: var(--sd-chip-bg) !important;
-  color: var(--sd-text) !important;
+  border: 1px solid rgba(255, 255, 255, 0.085) !important;
+  background: rgba(255, 255, 255, 0.03) !important;
+  color: #f4eff3 !important;
   cursor: pointer !important;
   display: flex !important;
   flex-direction: column !important;
   gap: 2px !important;
 }
 #sd_overlay .sd-dial.on {
-  background: rgba(var(--sd-accent-rgb), 0.24) !important;
-  border-color: var(--sd-accent) !important;
+  background: rgba(239, 183, 202, 0.22) !important;
+  border-color: rgba(239, 183, 202, 0.78) !important;
 }
-#sd_overlay .sd-dial-top { display: flex !important; align-items: center !important; gap: 4px !important; font-size: 10.5px !important; font-weight: 700 !important; line-height: 1.2 !important; }
-#sd_overlay .sd-dial-desc { font-size: 9px !important; color: var(--sd-text-muted) !important; line-height: 1.2 !important; }
+#sd_overlay .sd-dial-top {
+  display: flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  font-size: 10.5px !important;
+  font-weight: 700 !important;
+  line-height: 1.2 !important;
+}
+#sd_overlay .sd-dial-desc { font-size: 9px !important; color: rgba(244, 239, 243, 0.54) !important; line-height: 1.2 !important; }
+#sd_overlay .sd-dial.on .sd-dial-desc { color: #f8dce5 !important; }
 #sd_overlay .sd-dial.is-custom { padding-right: 22px !important; }
 #sd_overlay .sd-dial.is-custom .sd-dial-desc {
   display: -webkit-box !important;
@@ -1266,8 +936,8 @@ const STYLE_CSS = `
   height: 17px !important;
   border-radius: 50% !important;
   border: 0 !important;
-  background: rgba(0, 0, 0, 0.25) !important;
-  color: var(--sd-text-muted) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: rgba(244, 239, 243, 0.65) !important;
   font-size: 11px !important;
   line-height: 17px !important;
   text-align: center !important;
@@ -1284,14 +954,14 @@ const STYLE_CSS = `
   font-size: 10.5px !important;
   font-weight: 600 !important;
   cursor: pointer !important;
-  border: 1px solid rgba(var(--sd-accent-rgb), 0.44) !important;
-  background: rgba(var(--sd-accent-rgb), 0.16) !important;
-  color: var(--sd-text) !important;
+  border: 1px solid rgba(239, 183, 202, 0.42) !important;
+  background: rgba(239, 183, 202, 0.14) !important;
+  color: #f6d4df !important;
 }
 #sd_overlay .sd-chip.suggest {
-  border-color: var(--sd-chip-border) !important;
-  background: var(--sd-chip-bg) !important;
-  color: var(--sd-text-muted) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  color: rgba(244, 239, 243, 0.66) !important;
 }
 
 /* Preview */
@@ -1299,7 +969,7 @@ const STYLE_CSS = `
   margin: 6px 0 4px 18px !important;
   border: 0 !important;
   background: transparent !important;
-  color: var(--sd-accent) !important;
+  color: rgba(239, 183, 202, 0.78) !important;
   font-size: 10px !important;
   font-weight: 700 !important;
   letter-spacing: 0.04em !important;
@@ -1311,11 +981,11 @@ const STYLE_CSS = `
   margin: 0 0 6px 18px !important;
   padding: 8px 10px !important;
   border-radius: 10px !important;
-  background: var(--sd-subcard-bg) !important;
-  border: 1px dashed rgba(var(--sd-accent-rgb), 0.34) !important;
+  background: rgba(0, 0, 0, 0.34) !important;
+  border: 1px dashed rgba(239, 183, 202, 0.3) !important;
   font-size: 10.5px !important;
   line-height: 1.4 !important;
-  color: var(--sd-text) !important;
+  color: rgba(244, 212, 223, 0.88) !important;
   white-space: pre-wrap !important;
   word-break: break-word !important;
 }
@@ -1329,15 +999,13 @@ const STYLE_CSS = `
   gap: 8px !important;
   padding: 7px 7px 7px 14px !important;
   border-radius: 14px !important;
-  background: var(--sd-footer-bg) !important;
-  color: var(--sd-accent-ink) !important;
-  text-shadow: none !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
+  background: #efb7ca !important;
+  color: #19121e !important;
 }
 #sd_overlay .sd-footer-status {
   border: 0 !important;
   background: transparent !important;
-  color: var(--sd-accent-ink) !important;
+  color: #19121e !important;
   font-size: 10.5px !important;
   font-weight: 900 !important;
   letter-spacing: 0.04em !important;
@@ -1355,8 +1023,8 @@ const STYLE_CSS = `
   padding: 0 10px !important;
   border-radius: 9px !important;
   border: 0 !important;
-  background: var(--sd-footer-btn-bg) !important;
-  color: var(--sd-footer-btn-ink) !important;
+  background: #1a1522 !important;
+  color: #f4dce4 !important;
   font-size: 9.5px !important;
   font-weight: 800 !important;
   letter-spacing: 0.05em !important;
@@ -1378,24 +1046,6 @@ const esc = (s) =>
 
 const SEC_KEY = 'sd_open_sections_v5';
 const UI_KEY = 'sd_ui_prefs_v1';
-const THEME_KEY = 'sd_theme_v1';
-
-function hexToRgbTuple(hex) {
-  const m = String(hex || '').trim().match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
-  if (!m) return null;
-  return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
-}
-
-function contrastInkForHex(hex) {
-  const rgb = hexToRgbTuple(hex);
-  if (!rgb) return '#18121d';
-  const lin = rgb.map((v) => {
-    const s = v / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  });
-  const L = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
-  return L > 0.42 ? '#14111a' : '#ffffff';
-}
 
 function getChatHintFromUrl() {
   try {
@@ -1440,7 +1090,6 @@ export function setup(ctx) {
     sticky: false,
     customDials: [],
     antiSlop: { enabled: false, level: 'light', customBans: [] },
-    themePrefs: { theme: 'glass', clarity: 'frosted', accent: '' },
     livingWorld: { ...DEFAULT_LIVING_WORLD, cast: [], dismissedNames: [] },
     scanStatus: { ...DEFAULT_SCAN_STATUS },
     pulseStatus: { ...DEFAULT_PULSE_STATUS, dicePct: { ...DEFAULT_PULSE_STATUS.dicePct } },
@@ -1455,7 +1104,6 @@ export function setup(ctx) {
   let showNpcList = false;
   let editingCastId = null;
   let showPreview = false;
-  let showThemeStrip = false;
   let openSections = new Set(['pulse']);
   try {
     const saved = JSON.parse(localStorage.getItem(SEC_KEY) || 'null');
@@ -1467,16 +1115,7 @@ export function setup(ctx) {
       showNpcList = Boolean(uiPrefs.showNpcList);
       showPreview = Boolean(uiPrefs.showPreview);
     }
-    const savedTheme = JSON.parse(localStorage.getItem(THEME_KEY) || 'null');
-    if (savedTheme && typeof savedTheme === 'object') {
-      if (THEME_PRESETS.some((t) => t.id === savedTheme.theme)) state.themePrefs.theme = savedTheme.theme;
-      if (['clear', 'frosted', 'solid'].includes(savedTheme.clarity)) state.themePrefs.clarity = savedTheme.clarity;
-      if (/^#[0-9a-fA-F]{6}$/.test(String(savedTheme.accent || ''))) state.themePrefs.accent = String(savedTheme.accent).toLowerCase();
-    }
   } catch {}
-  function saveThemeLocal() {
-    try { localStorage.setItem(THEME_KEY, JSON.stringify(state.themePrefs)); } catch {}
-  }
   function saveUiPrefs() {
     try { localStorage.setItem(UI_KEY, JSON.stringify({ showNpcList, showPreview })); } catch {}
   }
@@ -1558,13 +1197,6 @@ export function setup(ctx) {
       whisper: typeof incoming.whisper === 'string' ? incoming.whisper : state.whisper,
       sticky: typeof incoming.sticky === 'boolean' ? incoming.sticky : state.sticky,
       customDials: Array.isArray(incoming.customDials) ? incoming.customDials : state.customDials,
-      themePrefs: incoming.themePrefs && typeof incoming.themePrefs === 'object'
-        ? {
-            theme: THEME_PRESETS.some((t) => t.id === incoming.themePrefs.theme) ? incoming.themePrefs.theme : state.themePrefs.theme,
-            clarity: ['clear', 'frosted', 'solid'].includes(incoming.themePrefs.clarity) ? incoming.themePrefs.clarity : state.themePrefs.clarity,
-            accent: /^#[0-9a-fA-F]{6}$/.test(String(incoming.themePrefs.accent || '')) ? String(incoming.themePrefs.accent).toLowerCase() : '',
-          }
-        : state.themePrefs,
       antiSlop: incoming.antiSlop && typeof incoming.antiSlop === 'object'
         ? {
             enabled: Boolean(incoming.antiSlop.enabled),
@@ -1787,7 +1419,6 @@ export function setup(ctx) {
   }
 
   function mountIntoTopBar(force) {
-    if (isOpen && !force) return;
     lastMountCheckAt = Date.now();
     checkChatRouteSwitch();
 
@@ -1924,12 +1555,12 @@ export function setup(ctx) {
   }
 
   function scheduleMount(force) {
-    if (isOpen && !force) return;
     if (!force && topBtn.isConnected && Date.now() - lastMountCheckAt < 180) return;
     if (mountRaf !== null) return;
     mountRaf = requestAnimationFrame(() => {
       mountRaf = null;
       mountIntoTopBar(Boolean(force));
+      if (isOpen) placeDropdown();
     });
   }
 
@@ -1968,38 +1599,7 @@ export function setup(ctx) {
           <span class="sd-title">Silent Director</span>
           <span class="sd-chip-meta">1 Call</span>
         </div>
-        <div class="sd-head-right">
-          <button type="button" class="sd-theme-btn" id="sd_theme_toggle" data-act="toggleThemeStrip" title="Theme & Glass">${PALETTE_SVG}</button>
-          <button type="button" class="sd-close" data-act="close" title="Close">${CLOSE_SVG}</button>
-        </div>
-      </div>
-
-      <div class="sd-theme-strip sd-hidden" id="sd_theme_strip">
-        <div class="sd-row">
-          <span class="sd-label">Theme</span>
-          <div class="sd-seg" style="max-width:190px;">
-            <button type="button" class="sd-seg-btn" data-clarity="clear">Clear</button>
-            <button type="button" class="sd-seg-btn" data-clarity="frosted">Frosted</button>
-            <button type="button" class="sd-seg-btn" data-clarity="solid">Solid</button>
-          </div>
-        </div>
-        <div class="sd-theme-grid">
-          ${THEME_PRESETS.map((t) => `
-            <button type="button" class="sd-theme-pill" data-set-theme="${t.id}">
-              <span class="sd-swatch" style="background:${t.swatch};"></span>
-              <span>${esc(t.label)}</span>
-            </button>
-          `).join('')}
-        </div>
-        <div class="sd-row">
-          <span class="sd-label">Accent</span>
-          <div class="sd-dot-row">
-            ${ACCENT_DOTS.map((a) => `
-              <button type="button" class="sd-accent-dot" data-set-accent="${a.hex}" title="${esc(a.label)}" style="background:${a.bg};"></button>
-            `).join('')}
-            <input type="color" class="sd-color-pick" id="sd_accent_picker" value="#f6d4e4" aria-label="Custom accent color" title="Custom accent color" />
-          </div>
-        </div>
+        <button type="button" class="sd-close" data-act="close" title="Close">${CLOSE_SVG}</button>
       </div>
 
       <div class="sd-warn" id="sd_warn"></div>
@@ -2047,7 +1647,7 @@ export function setup(ctx) {
 
               <div class="sd-clock-box">
                 <div class="sd-row">
-                  <span class="sd-sub" id="sd_clock_txt" style="color:var(--sd-text) !important;font-weight:700;">Auto dice ready</span>
+                  <span class="sd-sub" id="sd_clock_txt" style="color:#f8f2f5 !important;font-weight:700;">Auto dice ready</span>
                   <span class="sd-scene-tag" id="sd_scene_tag">Neutral</span>
                 </div>
                 <div class="sd-beat-grid">
@@ -2084,7 +1684,7 @@ export function setup(ctx) {
                 <!-- Inline Editable NPC List Panel -->
                 <div class="sd-npc-panel" id="sd_npc_panel">
                   <div class="sd-row">
-                    <span class="sd-label" style="color:var(--sd-accent) !important;">Scanned & Pinned NPCs</span>
+                    <span class="sd-label" style="color:#f4cdd9 !important;">Scanned & Pinned NPCs</span>
                     <div style="display:flex;align-items:center;gap:5px;">
                       <button type="button" class="sd-ghost-btn" id="sd_rescan_btn" data-act="rescanNpcs">Rescan</button>
                       <button type="button" class="sd-ghost-btn off" data-act="toggleNpcList">Close</button>
@@ -2249,9 +1849,6 @@ export function setup(ctx) {
   document.body.appendChild(overlay);
 
   const dropdownEl = overlay.querySelector('#sd_dropdown');
-  const themeToggleBtn = overlay.querySelector('#sd_theme_toggle');
-  const themeStripEl = overlay.querySelector('#sd_theme_strip');
-  const accentPickerEl = overlay.querySelector('#sd_accent_picker');
   const warnEl = overlay.querySelector('#sd_warn');
   const secPulseEl = overlay.querySelector('#sd_sec_pulse');
   const secDialsEl = overlay.querySelector('#sd_sec_dials');
@@ -2320,63 +1917,6 @@ export function setup(ctx) {
 
   function armedCount() {
     return state.activeDials.length + (state.whisper.trim() ? 1 : 0);
-  }
-
-  function syncThemeUI() {
-    const tp = state.themePrefs || { theme: 'glass', clarity: 'frosted', accent: '' };
-    const preset = THEME_PRESETS.find((t) => t.id === tp.theme) || THEME_PRESETS[0];
-    overlay.setAttribute('data-theme', preset.id);
-    overlay.setAttribute('data-clarity', tp.clarity || 'frosted');
-
-    const activeAccent = tp.accent || preset.accent;
-    const rgb = hexToRgbTuple(activeAccent);
-    const ink = tp.accent ? contrastInkForHex(tp.accent) : preset.ink;
-
-    if (tp.accent && rgb) {
-      overlay.style.setProperty('--sd-accent', tp.accent);
-      overlay.style.setProperty('--sd-accent-rgb', `${rgb[0]}, ${rgb[1]}, ${rgb[2]}`);
-      overlay.style.setProperty('--sd-accent-ink', ink);
-    } else {
-      overlay.style.removeProperty('--sd-accent');
-      overlay.style.removeProperty('--sd-accent-rgb');
-      overlay.style.removeProperty('--sd-accent-ink');
-    }
-
-    if (rgb) {
-      topBtn.style.setProperty('--sd-accent', activeAccent);
-      topBtn.style.setProperty('--sd-accent-rgb', `${rgb[0]}, ${rgb[1]}, ${rgb[2]}`);
-      topBtn.style.setProperty('--sd-accent-ink', ink);
-    }
-
-    themeToggleBtn.classList.toggle('on', showThemeStrip);
-    themeStripEl.classList.toggle('sd-hidden', !showThemeStrip);
-
-    overlay.querySelectorAll('[data-set-theme]').forEach((b) => {
-      b.classList.toggle('on', b.dataset.setTheme === preset.id);
-    });
-    overlay.querySelectorAll('[data-clarity]').forEach((b) => {
-      b.classList.toggle('on', b.dataset.clarity === (tp.clarity || 'frosted'));
-    });
-    overlay.querySelectorAll('[data-set-accent]').forEach((b) => {
-      b.classList.toggle('on', (b.dataset.setAccent || '').toLowerCase() === (tp.accent || '').toLowerCase());
-    });
-    if (document.activeElement !== accentPickerEl) {
-      accentPickerEl.value = activeAccent;
-    }
-  }
-
-  async function pushTheme(patch) {
-    state.themePrefs = { ...state.themePrefs, ...patch };
-    saveThemeLocal();
-    syncThemeUI();
-    try {
-      const res = await rpc('sd_set_theme', { themePrefs: state.themePrefs });
-      if (res && res.state && res.state.themePrefs) {
-        state.themePrefs = res.state.themePrefs;
-        saveThemeLocal();
-      }
-      syncThemeUI();
-    } catch {}
   }
 
   function syncWarnUI() {
@@ -2471,7 +2011,7 @@ export function setup(ctx) {
             return `
               <div class="sd-npc-card editing" data-npc-card="${esc(m.id)}" style="gap:6px;">
                 <div class="sd-row">
-                  <span class="sd-label" style="color:var(--sd-accent) !important;">${isAuto ? 'Fix & Pin NPC' : 'Edit NPC'}</span>
+                  <span class="sd-label" style="color:#f4cdd9 !important;">${isAuto ? 'Fix & Pin NPC' : 'Edit NPC'}</span>
                   ${badge}
                 </div>
                 <input type="text" class="sd-input" id="sd_edit_name" maxlength="28" value="${esc(m.name)}" placeholder="Name" />
@@ -2757,7 +2297,6 @@ export function setup(ctx) {
   }
 
   function syncAll() {
-    syncThemeUI();
     syncWarnUI();
     syncTopBarBadge();
     syncSectionsUI();
@@ -2892,26 +2431,9 @@ export function setup(ctx) {
       .catch((err) => handleRpcError('sd_edit_cast', err));
   }
 
-  function handleOverlayTap(rawTarget, ev) {
-    try {
-      if (rawTarget === overlay) { closeSheet(); return; }
-      const target =
-        rawTarget && rawTarget.nodeType === 1
-          ? rawTarget
-          : rawTarget && rawTarget.parentElement
-            ? rawTarget.parentElement
-            : null;
-      if (!target) return;
-      const e = ev || { stopPropagation() {}, preventDefault() {} };
-
-    const themeBtn = target?.closest?.('[data-set-theme]');
-    if (themeBtn) { void pushTheme({ theme: themeBtn.dataset.setTheme }); return; }
-
-    const clarityBtn = target?.closest?.('[data-clarity]');
-    if (clarityBtn) { void pushTheme({ clarity: clarityBtn.dataset.clarity }); return; }
-
-    const accentBtn = target?.closest?.('[data-set-accent]');
-    if (accentBtn) { void pushTheme({ accent: accentBtn.dataset.setAccent || '' }); return; }
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) { closeSheet(); return; }
+    const target = e.target;
 
     const secBtn = target?.closest?.('[data-sec]');
     if (secBtn) {
@@ -3040,13 +2562,10 @@ export function setup(ctx) {
     }
 
     const actBtn = target?.closest?.('[data-act]');
-    if (!actBtn || actBtn.disabled) return;
+    if (!actBtn) return;
     const act = actBtn.dataset.act;
 
-    if (act === 'toggleThemeStrip') {
-      showThemeStrip = !showThemeStrip;
-      syncThemeUI();
-    } else if (act === 'close') {
+    if (act === 'close') {
       closeSheet();
     } else if (act === 'footerJump') {
       const targetSec = armedCount() > 0 ? 'dials' : 'pulse';
@@ -3142,98 +2661,6 @@ export function setup(ctx) {
       saveUiPrefs();
       syncPreviewAndFooter();
     }
-    } catch (err) {
-      syncWarning = `Tap error: ${err && err.message ? err.message : String(err)}`;
-      syncWarnUI();
-    }
-  }
-
-  let tapInfo = null;
-  let lastClickAt = 0;
-  let lastTouchHandledAt = 0;
-  let lastTouchHandledEl = null;
-  let tapFallbackTimer = null;
-
-  overlay.addEventListener(
-    'touchstart',
-    (e) => {
-      if (!isOpen || !e.touches || e.touches.length !== 1) {
-        tapInfo = null;
-        return;
-      }
-      const t = e.touches[0];
-      tapInfo = { x: t.clientX, y: t.clientY, target: e.target, moved: false, at: Date.now() };
-    },
-    { passive: true },
-  );
-
-  overlay.addEventListener(
-    'touchmove',
-    (e) => {
-      if (!tapInfo || !e.touches || !e.touches.length) return;
-      const t = e.touches[0];
-      if (Math.abs(t.clientX - tapInfo.x) > 10 || Math.abs(t.clientY - tapInfo.y) > 10) {
-        tapInfo.moved = true;
-      }
-    },
-    { passive: true },
-  );
-
-  overlay.addEventListener(
-    'touchend',
-    () => {
-      const info = tapInfo;
-      tapInfo = null;
-      if (!isOpen || !info || info.moved || Date.now() - info.at > 650) return;
-      const el =
-        info.target && info.target.nodeType === 1
-          ? info.target
-          : info.target && info.target.parentElement
-            ? info.target.parentElement
-            : null;
-      if (!el || typeof el.closest !== 'function') return;
-      if (el.closest('input, select, textarea, option')) return;
-      const interactive = el.closest(
-        '[data-act], [data-sec], [data-pace], [data-interval], [data-force-kind], [data-save-edit], [data-edit-cast], [data-restore-one], [data-del-cast], [data-cycle-cast], [data-del-custom], [data-dial], [data-mode], [data-level], [data-rm-ban], [data-add-suggest], [data-set-theme], [data-clarity], [data-set-accent]',
-      );
-      if (!interactive && el !== overlay) return;
-      if (interactive && interactive.disabled) return;
-      const fireEl = interactive || overlay;
-      if (tapFallbackTimer) clearTimeout(tapFallbackTimer);
-      tapFallbackTimer = setTimeout(() => {
-        tapFallbackTimer = null;
-        if (!isOpen || lastClickAt >= info.at - 10) return;
-        lastTouchHandledAt = Date.now();
-        lastTouchHandledEl = fireEl;
-        handleOverlayTap(fireEl, null);
-      }, 90);
-    },
-    { passive: true },
-  );
-
-  overlay.addEventListener('click', (e) => {
-    lastClickAt = Date.now();
-    if (tapFallbackTimer) {
-      clearTimeout(tapFallbackTimer);
-      tapFallbackTimer = null;
-    }
-    const tgt =
-      e.target && e.target.nodeType === 1
-        ? e.target
-        : e.target && e.target.parentElement
-          ? e.target.parentElement
-          : null;
-    if (
-      lastTouchHandledEl &&
-      Date.now() - lastTouchHandledAt < 450 &&
-      tgt &&
-      (tgt === lastTouchHandledEl || lastTouchHandledEl.contains(tgt))
-    ) {
-      e.stopPropagation();
-      return;
-    }
-    handleOverlayTap(e.target, e);
-    e.stopPropagation();
   });
 
   overlay.addEventListener('keydown', (e) => {
@@ -3244,17 +2671,6 @@ export function setup(ctx) {
         submitEditCast(editingCastId);
       }
     }
-  });
-
-  let accentTimer = null;
-  accentPickerEl.addEventListener('input', () => {
-    const val = String(accentPickerEl.value || '').trim().toLowerCase();
-    if (!/^#[0-9a-f]{6}$/.test(val)) return;
-    state.themePrefs = { ...state.themePrefs, accent: val };
-    saveThemeLocal();
-    syncThemeUI();
-    if (accentTimer) clearTimeout(accentTimer);
-    accentTimer = setTimeout(() => { void pushTheme({ accent: val }); }, 260);
   });
 
   banInputEl.addEventListener('keydown', (e) => {
@@ -3275,7 +2691,7 @@ export function setup(ctx) {
 
   const onKeyDown = (e) => { if (e.key === 'Escape' && isOpen) closeSheet(); };
   const onViewportChange = () => { scheduleMount(); if (isOpen) placeDropdown(); };
-  const onAnyTap = () => { if (isOpen) return; setTimeout(scheduleMount, 80); setTimeout(scheduleMount, 280); };
+  const onAnyTap = () => { setTimeout(scheduleMount, 80); setTimeout(scheduleMount, 280); };
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onViewportChange);
@@ -3300,8 +2716,6 @@ export function setup(ctx) {
     if (mountTimer2) clearTimeout(mountTimer2);
     if (healthInterval) clearInterval(healthInterval);
     if (whisperTimer) clearTimeout(whisperTimer);
-    if (accentTimer) clearTimeout(accentTimer);
-    if (tapFallbackTimer) clearTimeout(tapFallbackTimer);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onViewportChange);
     window.removeEventListener('popstate', onViewportChange);
