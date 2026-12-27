@@ -1,5 +1,9 @@
 /**
- * Silent Director v1.3.0 — Lumiverse Spindle Frontend (dist/frontend.js)
+ * Silent Director v1.3.1 — Lumiverse Spindle Frontend (dist/frontend.js)
+ *
+ * Hotfix v1.3.1:
+ * - Pairs with backend v1.3.1 (fixes `st.themePrefs` crash in `getStateSync()`).
+ * - Adds explicit `pointer-events: auto` + `touch-action: manipulation` on dropdown & buttons for reliable mobile taps.
  *
  * Updates in v1.3.0:
  * - Full Theme Engine (pure CSS variables, instant zero-flash load via `localStorage`, synced to `director_prefs.json`):
@@ -16,7 +20,7 @@
  * - Keeps 100% of v1.2.8's flicker-free regen top-bar mounting & full persistence.
  */
 
-const EXPECTED_BACKEND = '1.3.0';
+const EXPECTED_BACKEND = '1.3.1';
 
 const TOPBAR_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
@@ -472,7 +476,8 @@ const STYLE_CSS = `
   transform-origin: top right !important;
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
-#sd_overlay.open .sd-dropdown { transform: translateY(0) scale(1) !important; }
+#sd_overlay.open .sd-dropdown { transform: translateY(0) scale(1) !important; pointer-events: auto !important; }
+#sd_overlay button, #sd_overlay select, #sd_overlay input { touch-action: manipulation !important; }
 
 /* Header Strip */
 #sd_overlay .sd-head {
