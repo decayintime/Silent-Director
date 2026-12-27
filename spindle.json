@@ -1,11 +1,11 @@
 {
-  "version": "1.3.2",
+  "version": "1.3.3",
   "name": "Silent Director",
   "identifier": "silent_director",
   "author": "decayintime",
   "github": "https://github.com/decayintime/SilentDirector-Lumiverse",
   "homepage": "https://github.com/decayintime/SilentDirector-Lumiverse",
-  "description": "Chat-only top-bar Living-World Smart Dice with Liquid Glass, Dark, AMOLED & custom themes, reliable mobile taps, auto-{{char}}/{{user}} exclusion, clean NPC List editor, flicker-free regen, and persistent Anti-Slop Shield. 1 API call, zero ((OOC)) clutter.",
+  "description": "Chat-only top-bar Living-World Smart Dice (clean v1.2.8 base, no themes) with auto-{{char}}/{{user}}/alias exclusion, clean NPC List editor, flicker-free regen, full persistence, and Anti-Slop Shield. 1 API call, zero ((OOC)) clutter.",
   "permissions": [
     "interceptor"
   ],
