@@ -1,5 +1,9 @@
 /**
- * Silent Director v1.3.0 — Lumiverse Spindle Backend (dist/backend.js)
+ * Silent Director v1.3.1 — Lumiverse Spindle Backend (dist/backend.js)
+ *
+ * Hotfix v1.3.1:
+ * - Fixes misplaced `themePrefs: { ...st.themePrefs }` inside `getStateSync()` (where `st` was still
+ *   undefined), moving it to `serializeState()` and guarding `ensureState()`/`persistDirectorPrefs()`.
  *
  * Updates in v1.3.0:
  * - Auto-excludes `{{user}}` (e.g. `Rei`) as well as `{{char}}` & aliases (e.g. `Ghost`):
@@ -16,7 +20,7 @@
  * Operator-scoped safe: isolates state per `userId` and replies with `frontendSessionId`.
  */
 
-const BACKEND_VERSION = '1.3.0';
+const BACKEND_VERSION = '1.3.1';
 
 const DIALS = [
   // Living-World Dials (4)
@@ -249,8 +253,7 @@ function getStateSync(userId) {
       antiSlop: { ...DEFAULT_ANTISLOP, customBans: [] },
       themePrefs: { ...DEFAULT_THEME_PREFS },
       customDials: [],
-      themePrefs: { ...st.themePrefs },
-    livingWorld: {
+      livingWorld: {
         ...DEFAULT_LIVING_WORLD,
         castByChat: {},
         autoByChat: {},
@@ -529,6 +532,9 @@ function getCombinedCast(lw, chatKey) {
 
 async function ensureState(userId) {
   const st = getStateSync(userId);
+  if (!st.themePrefs || typeof st.themePrefs !== 'object') {
+    st.themePrefs = { ...DEFAULT_THEME_PREFS };
+  }
   if (st.loadedStorage) return st;
 
   const uOpt = userId ? { userId } : {};
@@ -654,13 +660,14 @@ async function persistLivingWorld(livingWorld, userId, keepChatKey) {
 
 async function persistDirectorPrefs(st, userId) {
   const uOpt = userId ? { userId } : {};
+  const tp = st.themePrefs || DEFAULT_THEME_PREFS;
   const payload = {
     sticky: Boolean(st.sticky),
     activeDials: st.sticky ? [...st.activeDials] : [],
     whisper: st.sticky ? st.whisper : '',
-    theme: VALID_THEMES.has(st.themePrefs.theme) ? st.themePrefs.theme : 'glass',
-    clarity: VALID_CLARITIES.has(st.themePrefs.clarity) ? st.themePrefs.clarity : 'frosted',
-    accent: st.themePrefs.accent || '',
+    theme: VALID_THEMES.has(tp.theme) ? tp.theme : 'glass',
+    clarity: VALID_CLARITIES.has(tp.clarity) ? tp.clarity : 'frosted',
+    accent: tp.accent || '',
   };
   await spindle.userStorage.setJson('director_prefs.json', payload, { ...uOpt }).catch(() => {});
 }
@@ -1658,6 +1665,7 @@ function serializeState(st, chatKey) {
       level: st.antiSlop.level,
       customBans: [...st.antiSlop.customBans],
     },
+    themePrefs: { ...(st.themePrefs || DEFAULT_THEME_PREFS) },
     livingWorld: {
       worldEnabled: lw.worldEnabled,
       autoPulse: lw.autoPulse,
