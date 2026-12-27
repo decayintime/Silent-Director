@@ -1,27 +1,21 @@
 /**
- * Silent Director v1.2.6 — Lumiverse Spindle Frontend (dist/frontend.js)
+ * Silent Director v1.2.7 — Lumiverse Spindle Frontend (dist/frontend.js)
  *
- * Updates in v1.2.5:
- * - Pairs with backend v1.2.5 (XML dialogue-tag speaker extraction, movement/action-beat dialogue detection,
- *   Korean/Japanese vocatives, meta/reasoning stripping).
- *
- * Previous v1.2.4:
- * - Fixes CSS `!important` display leaks (`Hidden Auto-Scans` empty box + duplicate empty-state text under open List)
- *   by using `.sd-hidden { display: none !important; }` across all conditional UI blocks.
- * - Shows clearer cooldown wording (`Cooldown — next reply skips auto roll`) instead of bare `~0% chance`.
- * - Shows scanned character count in List diagnostics.
- *
- * Previous v1.2.3:
- * - Adds `List (N)` button right beside `Roster: On` in Recurring NPCs (this chat only).
- * - Inline expandable NPC List panel showing every AUTO-scanned and PINNED NPC for this chat:
- *   - Shows why Auto-Read picked up each name (`texted/called`, `spoke in chat`, `mentioned` + excerpt).
- *   - Inline `Edit` button to fix name, relationship/vibe, and status (`In Play` / `Off` / `Muted`).
- *     Saving an AUTO entry promotes it to PINNED (and hides the old misread name if renamed).
- *   - Quick `Hide` / `Delete`, `Rescan` button, and per-name restore chips for hidden auto-scans.
- *   - Hides duplicate compact chips underneath while `List` is open so mobile screens stay clean.
+ * Updates in v1.2.7:
+ * - Zero top-bar icon flicker on Regen / swipe:
+ *   - Static `<svg>` + persistent badge `<span>` (no more `topBtn.innerHTML` teardown on every state push).
+ *   - Fast-path in `mountIntoTopBar()` skips DOM writes, `elementFromPoint`, and style thrash when mounted cleanly.
+ *   - Debounced unmount across ALL exit paths (`>= 1.2s` grace + skips unmount while generating/stop button visible).
+ *   - Throttled MutationObserver during streaming token updates.
+ * - Fixed `worldEnabled` persistence bug (now sent inside `sd_set_living_world` payload!).
+ * - Persists `showNpcList` and `showPreview` across reloads in `localStorage`.
+ * - Removed redundant `Auto World Dice` second switch & `sd-explainer` blurb box:
+ *   `World Pulse` ON/OFF controls the module; `PACE` holds `🎲 Auto | 2 | 3 | 4 | 5 | 6 | Off`.
+ * - Fixed misleading edit placeholder (`Role / tie (auto-reads if blank)` -> honest optional note copy).
+ * - Cleans up unused CSS/dead UI branches while keeping every feature intact.
  */
 
-const EXPECTED_BACKEND = '1.2.6';
+const EXPECTED_BACKEND = '1.2.7';
 
 const TOPBAR_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
@@ -522,14 +516,9 @@ const STYLE_CSS = `
   font-weight: 700 !important;
   color: #faf5f8 !important;
 }
-#sd_overlay .sd-explainer {
-  font-size: 10px !important;
-  line-height: 1.35 !important;
-  color: rgba(244, 212, 223, 0.82) !important;
-  padding: 5px 8px !important;
-  border-radius: 8px !important;
-  background: rgba(239, 183, 202, 0.08) !important;
-  border: 1px solid rgba(239, 183, 202, 0.16) !important;
+#sd_overlay .sd-dimmed {
+  opacity: 0.42 !important;
+  pointer-events: none !important;
 }
 #sd_overlay .sd-chat-scope {
   font-size: 8.5px !important;
@@ -817,6 +806,7 @@ const STYLE_CSS = `
   color: #faf5f8 !important;
 }
 #sd_overlay .sd-npc-status-pill {
+  white-space: nowrap !important;
   font-size: 8.5px !important;
   font-weight: 900 !important;
   text-transform: uppercase !important;
@@ -1036,6 +1026,7 @@ const STYLE_CSS = `
   cursor: pointer !important;
   flex: none !important;
 }
+#sd_topbar_btn .sd-tb-hidden { display: none !important; }
 #sd_overlay .sd-hidden { display: none !important; }
 `;
 
@@ -1045,6 +1036,7 @@ const esc = (s) =>
   ));
 
 const SEC_KEY = 'sd_open_sections_v5';
+const UI_KEY = 'sd_ui_prefs_v1';
 
 function getChatHintFromUrl() {
   try {
@@ -1109,14 +1101,22 @@ export function setup(ctx) {
     if (Array.isArray(saved)) {
       openSections = new Set(saved.filter((x) => x === 'pulse' || x === 'dials' || x === 'antislop'));
     }
+    const uiPrefs = JSON.parse(localStorage.getItem(UI_KEY) || 'null');
+    if (uiPrefs && typeof uiPrefs === 'object') {
+      showNpcList = Boolean(uiPrefs.showNpcList);
+      showPreview = Boolean(uiPrefs.showPreview);
+    }
   } catch {}
+  function saveUiPrefs() {
+    try { localStorage.setItem(UI_KEY, JSON.stringify({ showNpcList, showPreview })); } catch {}
+  }
 
   let whisperTimer = null;
   let mountRaf = null;
   let mountTimer = null;
   let mountTimer2 = null;
   let healthInterval = null;
-  let missingComposerTicks = 0;
+  let 
   let silentGetFailCount = 0;
 
   function recomputeLocalPulseStatus() {
@@ -1298,7 +1298,7 @@ export function setup(ctx) {
     }
   }
 
-  // ---------- Chat Top-Bar Button (Chat ONLY, strictly gated) ----------
+  // ---------- Chat Top-Bar Button (Chat ONLY, flicker-free across Regen/swipe) ----------
   document.querySelectorAll('#sd_topbar_btn').forEach((el) => el.remove());
   const topBtn = document.createElement('button');
   topBtn.id = 'sd_topbar_btn';
@@ -1306,13 +1306,24 @@ export function setup(ctx) {
   topBtn.title = 'Silent Director';
   topBtn.setAttribute('aria-label', 'Silent Director');
   topBtn.setAttribute('aria-expanded', 'false');
-  topBtn.innerHTML = TOPBAR_ICON_SVG;
+  topBtn.innerHTML =
+    TOPBAR_ICON_SVG +
+    '<span class="sd-tb-badge sd-tb-hidden" id="sd_tb_badge"></span>' +
+    '<span class="sd-tb-dot sd-tb-hidden" id="sd_tb_dot"></span>';
+  const tbBadgeEl = topBtn.querySelector('#sd_tb_badge');
+  const tbDotEl = topBtn.querySelector('#sd_tb_dot');
+  let lastBadgeKey = '';
+
   topBtn.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
     if (isOpen) closeSheet();
     else openSheet();
   });
+
+  let absentSince = 0;
+  let lastMountCheckAt = 0;
+  const HIDE_GRACE_MS = 1200;
 
   function isElementActuallyVisible(el) {
     if (!el || !el.isConnected) return false;
@@ -1329,18 +1340,17 @@ export function setup(ctx) {
     return r.width > 0 && r.height > 0;
   }
 
-  function findActiveChatComposer() {
+  function hasBottomComposerPresent(allowOccluded) {
+    // Recognize both idle textarea/contenteditable AND minimal generating state (stop square button)
     const inputs = document.querySelectorAll('textarea, [contenteditable="true"]');
-    let best = null;
     for (let i = 0; i < inputs.length; i++) {
       const el = inputs[i];
       if (el.closest('#sd_overlay') || el.closest('#sd_topbar_btn')) continue;
-      if (el.closest('[role="search"]')) continue;
-      if (el.getAttribute('type') === 'search') continue;
+      if (el.closest('[role="search"]') || el.getAttribute('type') === 'search') continue;
 
       const r = el.getBoundingClientRect();
-      if (r.width < 110 || r.height < 22) continue;
-      if (r.bottom < window.innerHeight * 0.56 || r.top > window.innerHeight - 6) continue;
+      if (r.width < 80 || r.height < 18) continue;
+      if (r.bottom < window.innerHeight * 0.56 || r.top > window.innerHeight - 2) continue;
       if (!isElementActuallyVisible(el)) continue;
 
       let container = el.parentElement;
@@ -1348,13 +1358,15 @@ export function setup(ctx) {
       for (let depth = 0; depth < 4 && container && container !== document.body; depth++) {
         const cr = container.getBoundingClientRect();
         if (cr.height > window.innerHeight * 0.42) break;
-        const btns = container.querySelectorAll('button, [role="button"]');
-        if (btns.length >= 2) { hasComposerButtons = true; break; }
+        if (container.querySelectorAll('button, [role="button"]').length >= 2) {
+          hasComposerButtons = true;
+          break;
+        }
         container = container.parentElement;
       }
       if (!hasComposerButtons) continue;
 
-      if (!isOpen && typeof document.elementFromPoint === 'function') {
+      if (!allowOccluded && !isOpen && typeof document.elementFromPoint === 'function') {
         const cx = Math.round(Math.max(4, Math.min(window.innerWidth - 4, r.left + r.width * 0.5)));
         const cy = Math.round(Math.max(4, Math.min(window.innerHeight - 4, r.top + Math.min(r.height * 0.5, 22))));
         const hit = document.elementFromPoint(cx, cy);
@@ -1362,26 +1374,72 @@ export function setup(ctx) {
           if (hit !== el && !el.contains(hit) && (!container || !container.contains(hit))) continue;
         }
       }
-
-      if (!best || r.bottom > best.rect.bottom) best = { el, rect: r, container };
+      return { el, rect: r, container };
     }
-    return best;
+    return null;
+  }
+
+  function isLikelyGenerating() {
+    // Lumiverse turns the send button into a stop button or renders streaming aria/data state
+    return Boolean(
+      document.querySelector(
+        'button[aria-label*="Stop" i], button[title*="Stop" i], [data-generating="true"], [data-streaming="true"]',
+      ),
+    );
   }
 
   function hideTopBtn() {
     if (isOpen) closeSheet();
     if (topBtn.isConnected) topBtn.remove();
+    absentSince = 0;
   }
 
-  function mountIntoTopBar() {
-    checkChatRouteSwitch();
-    const composer = findActiveChatComposer();
-    if (!composer) {
-      missingComposerTicks += 1;
-      if (missingComposerTicks >= 2) hideTopBtn();
+  function noteAbsentOrHide() {
+    // Never yank the icon out mid-generation / regen / swipe!
+    if (isLikelyGenerating()) {
+      absentSince = 0;
       return;
     }
-    missingComposerTicks = 0;
+    const now = Date.now();
+    if (!absentSince) {
+      absentSince = now;
+      return;
+    }
+    if (now - absentSince >= HIDE_GRACE_MS) {
+      hideTopBtn();
+    }
+  }
+
+  function mountIntoTopBar(force) {
+    lastMountCheckAt = Date.now();
+    checkChatRouteSwitch();
+
+    // Fast path: if topBtn is ALREADY cleanly mounted in a visible top-bar header
+    // and the chat composer is still present, do zero DOM writes (prevents all regen flicker!)
+    if (!force && topBtn.isConnected && !topBtn.classList.contains('sd-fixed-fallback')) {
+      const tr = topBtn.getBoundingClientRect();
+      if (
+        tr.width >= 20 &&
+        tr.height >= 20 &&
+        tr.top >= -4 &&
+        tr.bottom <= 112 &&
+        isElementActuallyVisible(topBtn.parentElement)
+      ) {
+        const composerQuick = hasBottomComposerPresent(false);
+        if (composerQuick || isLikelyGenerating()) {
+          absentSince = 0;
+          return;
+        }
+        noteAbsentOrHide();
+        return;
+      }
+    }
+
+    const composer = hasBottomComposerPresent(false);
+    if (!composer) {
+      if (topBtn.isConnected) noteAbsentOrHide();
+      return;
+    }
 
     const candidates = [];
     const nodes = document.querySelectorAll('button, [role="button"], a');
@@ -1399,7 +1457,7 @@ export function setup(ctx) {
       if (!hasIcon) continue;
       if (!isElementActuallyVisible(el)) continue;
 
-      if (!isOpen && typeof document.elementFromPoint === 'function') {
+      if (!isOpen && !isLikelyGenerating() && typeof document.elementFromPoint === 'function') {
         const hx = Math.round(Math.max(2, Math.min(window.innerWidth - 2, (r.left + r.right) / 2)));
         const hy = Math.round(Math.max(2, Math.min(window.innerHeight - 2, (r.top + r.bottom) / 2)));
         const hit = document.elementFromPoint(hx, hy);
@@ -1409,7 +1467,10 @@ export function setup(ctx) {
       candidates.push({ el, rect: r, cy: (r.top + r.bottom) / 2 });
     }
 
-    if (!candidates.length) { hideTopBtn(); return; }
+    if (!candidates.length) {
+      if (topBtn.isConnected) noteAbsentOrHide();
+      return;
+    }
 
     const rows = [];
     for (const c of candidates) {
@@ -1435,8 +1496,12 @@ export function setup(ctx) {
       else break;
     }
 
-    if (cluster.length < 2) { hideTopBtn(); return; }
+    if (cluster.length < 2) {
+      if (topBtn.isConnected) noteAbsentOrHide();
+      return;
+    }
 
+    absentSince = 0;
     const leftmost = cluster[cluster.length - 1];
     let insertBeforeEl = leftmost.el;
     let cur = leftmost.el;
@@ -1456,34 +1521,37 @@ export function setup(ctx) {
       (parentStyle.flexDirection === 'row' || parentStyle.flexDirection === '');
 
     const refColor = window.getComputedStyle(leftmost.el).color;
-    if (refColor) topBtn.style.color = refColor;
+    if (refColor && topBtn.style.color !== refColor) topBtn.style.color = refColor;
 
     if (isHorizontalFlex) {
-      topBtn.classList.remove('sd-fixed-fallback');
-      topBtn.style.top = '';
-      topBtn.style.left = '';
-      const h = Math.max(28, Math.min(38, Math.round(leftmost.rect.height)));
-      topBtn.style.width = `${h}px`;
-      topBtn.style.height = `${h}px`;
+      if (topBtn.classList.contains('sd-fixed-fallback')) topBtn.classList.remove('sd-fixed-fallback');
+      if (topBtn.style.top) topBtn.style.top = '';
+      if (topBtn.style.left) topBtn.style.left = '';
+      const h = `${Math.max(28, Math.min(38, Math.round(leftmost.rect.height)))}px`;
+      if (topBtn.style.width !== h) topBtn.style.width = h;
+      if (topBtn.style.height !== h) topBtn.style.height = h;
       if (topBtn.parentElement !== parent || topBtn.nextElementSibling !== insertBeforeEl) {
         parent.insertBefore(topBtn, insertBeforeEl);
       }
     } else {
-      topBtn.classList.add('sd-fixed-fallback');
+      if (!topBtn.classList.contains('sd-fixed-fallback')) topBtn.classList.add('sd-fixed-fallback');
       const sz = Math.max(28, Math.min(36, Math.round(leftmost.rect.height)));
-      topBtn.style.width = `${sz}px`;
-      topBtn.style.height = `${sz}px`;
-      topBtn.style.top = `${Math.max(4, Math.round(leftmost.rect.top))}px`;
-      topBtn.style.left = `${Math.max(8, Math.round(leftmost.rect.left - sz - 4))}px`;
+      const topPx = `${Math.max(4, Math.round(leftmost.rect.top))}px`;
+      const leftPx = `${Math.max(8, Math.round(leftmost.rect.left - sz - 4))}px`;
+      if (topBtn.style.width !== `${sz}px`) topBtn.style.width = `${sz}px`;
+      if (topBtn.style.height !== `${sz}px`) topBtn.style.height = `${sz}px`;
+      if (topBtn.style.top !== topPx) topBtn.style.top = topPx;
+      if (topBtn.style.left !== leftPx) topBtn.style.left = leftPx;
       if (topBtn.parentElement !== document.body) document.body.appendChild(topBtn);
     }
   }
 
-  function scheduleMount() {
+  function scheduleMount(force) {
+    if (!force && topBtn.isConnected && Date.now() - lastMountCheckAt < 180) return;
     if (mountRaf !== null) return;
     mountRaf = requestAnimationFrame(() => {
       mountRaf = null;
-      mountIntoTopBar();
+      mountIntoTopBar(Boolean(force));
       if (isOpen) placeDropdown();
     });
   }
@@ -1497,7 +1565,11 @@ export function setup(ctx) {
           topBtn.contains(target) ||
           (target instanceof Element && target.closest('#sd_overlay')))
       ) continue;
-      scheduleMount();
+      // Ignore rapid streaming text mutations when topBtn is already safely mounted
+      if (records[i].type === 'childList' && topBtn.isConnected && Date.now() - lastMountCheckAt < 220) {
+        continue;
+      }
+      scheduleMount(false);
       break;
     }
   });
@@ -1542,27 +1614,18 @@ export function setup(ctx) {
               <div class="sd-row">
                 <div>
                   <div class="sd-mini-title">World Pulse</div>
-                  <div class="sd-sub">Turn off completely when you want zero world/NPC beats.</div>
+                  <div class="sd-sub">Master toggle — off disables all beats, cast & hold notes.</div>
                 </div>
-                <button type="button" class="sd-ghost-btn on" id="sd_world_toggle_btn" data-act="toggleWorldEnabled">ON</button>
-              </div>
-              <div class="sd-explainer">
-                Reads the chat automatically and rolls dice for 1 subtle background beat—no manual nudging needed (still 1 API call).
+                <button type="button" class="sd-switch" id="sd_world_switch" data-act="toggleWorldEnabled" aria-label="Toggle World Pulse"></button>
               </div>
 
-              <div class="sd-row">
-                <div>
-                  <div class="sd-mini-title">Auto World Dice</div>
-                  <div class="sd-sub">Picks what fits the scene (cafe, hangout, street, etc.).</div>
-                </div>
-                <button type="button" class="sd-switch" id="sd_auto_switch" data-act="toggleAutoPulse" aria-label="Toggle Auto World Dice"></button>
-              </div>
-
+              <div id="sd_world_controls" style="display:flex;flex-direction:column;gap:8px;">
               <div class="sd-row">
                 <span class="sd-label" style="flex:none;">Pace</span>
                 <div class="sd-seg" id="sd_interval_seg">
                   <button type="button" class="sd-seg-btn" data-pace="auto">🎲 Auto</button>
                   ${[2, 3, 4, 5, 6].map((n) => `<button type="button" class="sd-seg-btn" data-interval="${n}">${n}</button>`).join('')}
+                  <button type="button" class="sd-seg-btn" data-pace="off">Off</button>
                 </div>
               </div>
 
@@ -1648,6 +1711,7 @@ export function setup(ctx) {
                 </div>
 
                 <div class="sd-row-wrap" id="sd_cast_chips"></div>
+              </div>
               </div>
             </div>
           </div>
@@ -1784,7 +1848,8 @@ export function setup(ctx) {
 
   const pulseSubEl = overlay.querySelector('#sd_pulse_sub');
   const pulsePillEl = overlay.querySelector('#sd_pulse_pill');
-  const autoSwitchEl = overlay.querySelector('#sd_auto_switch');
+  const worldSwitchEl = overlay.querySelector('#sd_world_switch');
+  const worldControlsEl = overlay.querySelector('#sd_world_controls');
   const quietSwitchEl = overlay.querySelector('#sd_quiet_switch');
   const clockTxtEl = overlay.querySelector('#sd_clock_txt');
   const sceneTagEl = overlay.querySelector('#sd_scene_tag');
@@ -1858,17 +1923,25 @@ export function setup(ctx) {
 
   function syncTopBarBadge() {
     const n = armedCount();
+    const lw = state.livingWorld;
     const ps = state.pulseStatus;
-    const activeAnything = state.livingWorld.autoPulse || state.antiSlop.enabled;
-    const badgeHtml =
-      n > 0
-        ? `<span class="sd-tb-badge">${n}</span>`
-        : ps.forcePulse
-          ? `<span class="sd-tb-badge">!</span>`
-          : activeAnything
-            ? `<span class="sd-tb-dot"></span>`
-            : '';
-    topBtn.innerHTML = `${TOPBAR_ICON_SVG}${badgeHtml}`;
+    const activeAnything = (lw.worldEnabled && lw.autoPulse) || state.antiSlop.enabled;
+    const nextKey = n > 0 ? `b:${n}` : ps.forcePulse ? 'b:!' : activeAnything ? 'd' : '';
+
+    if (nextKey !== lastBadgeKey) {
+      lastBadgeKey = nextKey;
+      if (nextKey.startsWith('b:')) {
+        tbBadgeEl.textContent = nextKey.slice(2);
+        tbBadgeEl.classList.remove('sd-tb-hidden');
+        tbDotEl.classList.add('sd-tb-hidden');
+      } else if (nextKey === 'd') {
+        tbBadgeEl.classList.add('sd-tb-hidden');
+        tbDotEl.classList.remove('sd-tb-hidden');
+      } else {
+        tbBadgeEl.classList.add('sd-tb-hidden');
+        tbDotEl.classList.add('sd-tb-hidden');
+      }
+    }
     topBtn.classList.toggle('open', isOpen);
     topBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
   }
@@ -1878,7 +1951,7 @@ export function setup(ctx) {
     secDialsEl.classList.toggle('open', openSections.has('dials'));
     secSlopEl.classList.toggle('open', openSections.has('antislop'));
 
-    secPulseEl.classList.toggle('active', state.livingWorld.autoPulse || state.pulseStatus.forcePulse);
+    secPulseEl.classList.toggle('active', state.livingWorld.worldEnabled && (state.livingWorld.autoPulse || state.pulseStatus.forcePulse));
     secDialsEl.classList.toggle('active', armedCount() > 0);
     secSlopEl.classList.toggle('active', state.antiSlop.enabled);
   }
@@ -1940,7 +2013,7 @@ export function setup(ctx) {
                   <button type="button" class="sd-action-btn on" data-save-edit="${esc(m.id)}">${isAuto ? 'Save & Pin' : 'Save'}</button>
                   <button type="button" class="sd-ghost-btn off" data-act="cancelEditCast">Cancel</button>
                 </div>
-                <input type="text" class="sd-input" id="sd_edit_tie" maxlength="120" value="${esc(m.tie || '')}" placeholder="Role / tie (auto-reads if blank)" />
+                <input type="text" class="sd-input" id="sd_edit_tie" maxlength="120" value="${esc(m.tie || '')}" placeholder="Optional note (blank = uses chat & lorebook)" />
                 ${isAuto && m.evidence ? `<div class="sd-npc-snippet">Found in: "${esc(m.evidence)}"</div>` : ''}
               </div>
             `;
@@ -1998,21 +2071,18 @@ export function setup(ctx) {
   function syncPulseUI() {
     const lw = state.livingWorld;
     const ps = state.pulseStatus;
-    autoSwitchEl.classList.toggle('on', lw.autoPulse);
+    worldSwitchEl.classList.toggle('on', lw.worldEnabled);
+    worldControlsEl.classList.toggle('sd-dimmed', !lw.worldEnabled);
     quietSwitchEl.classList.toggle('on', lw.quietGuard);
 
     const activeNpcCount = lw.cast.filter((m) => m.status !== 'muted').length;
 
-    const worldBtn = overlay.querySelector('#sd_world_toggle_btn');
-    if (worldBtn) {
-      worldBtn.textContent = lw.worldEnabled ? 'ON' : 'OFF';
-      worldBtn.classList.toggle('on', lw.worldEnabled);
-      worldBtn.classList.toggle('off', !lw.worldEnabled);
-    }
-    if (ps.forcePulse) {
-      pulsePillEl.textContent = '1X';
-    } else if (!lw.worldEnabled || !lw.autoPulse) {
+    if (!lw.worldEnabled) {
       pulsePillEl.textContent = 'OFF';
+    } else if (ps.forcePulse) {
+      pulsePillEl.textContent = '1X';
+    } else if (!lw.autoPulse) {
+      pulsePillEl.textContent = 'MANUAL';
     } else if (ps.heldByQuiet) {
       pulsePillEl.textContent = 'HOLD';
     } else if (lw.intervalMode === 'auto') {
@@ -2021,17 +2091,20 @@ export function setup(ctx) {
       pulsePillEl.textContent = `${ps.turnCount}/${lw.interval}`;
     }
 
-    pulseSubEl.textContent = ps.heldByQuiet
-      ? 'bedroom mode · no interruptions'
-      : lw.autoPulse
-        ? `${activeNpcCount} NPC · ${lw.intervalMode === 'auto' ? 'smart dice' : `every ${lw.interval} replies`}`
-        : 'auto dice paused';
+    pulseSubEl.textContent = !lw.worldEnabled
+      ? 'disabled — no beats or cast'
+      : ps.heldByQuiet
+        ? 'bedroom mode · no interruptions'
+        : lw.autoPulse
+          ? `${activeNpcCount} NPC · ${lw.intervalMode === 'auto' ? 'smart dice' : `every ${lw.interval} replies`}`
+          : `${activeNpcCount} NPC · manual roll only`;
 
     overlay.querySelectorAll('[data-pace]').forEach((b) => {
-      b.classList.toggle('on', lw.intervalMode === 'auto');
+      const p = b.dataset.pace;
+      b.classList.toggle('on', p === 'off' ? !lw.autoPulse : lw.autoPulse && lw.intervalMode === 'auto');
     });
     overlay.querySelectorAll('[data-interval]').forEach((b) => {
-      b.classList.toggle('on', lw.intervalMode === 'fixed' && Number(b.dataset.interval) === lw.interval);
+      b.classList.toggle('on', lw.autoPulse && lw.intervalMode === 'fixed' && Number(b.dataset.interval) === lw.interval);
     });
 
     if (ps.forcePulse) {
@@ -2193,8 +2266,10 @@ export function setup(ctx) {
     if (n > 0) parts.push(`${n} ARMED${state.sticky ? ' LOCK' : ''}`);
     if (ps.forcePulse) {
       parts.push(`OVERRIDE: ${(ps.forcedKind ? PULSE_NAME[ps.forcedKind] : 'DICE ROLL').toUpperCase()}`);
-    } else if (!lw.worldEnabled || !lw.autoPulse) {
+    } else if (!lw.worldEnabled) {
       parts.push('WORLD OFF');
+    } else if (!lw.autoPulse) {
+      parts.push('MANUAL');
     } else if (ps.heldByQuiet) {
       parts.push('BEDROOM · HOLD');
     } else if (lw.intervalMode === 'auto') {
@@ -2247,6 +2322,7 @@ export function setup(ctx) {
     try {
       const res = await rpc('sd_set_living_world', {
         livingWorld: {
+          worldEnabled: state.livingWorld.worldEnabled,
           autoPulse: state.livingWorld.autoPulse,
           intervalMode: state.livingWorld.intervalMode,
           interval: state.livingWorld.interval,
@@ -2359,12 +2435,16 @@ export function setup(ctx) {
     }
 
     const paceBtn = target?.closest?.('[data-pace]');
-    if (paceBtn) { void pushLivingWorld({ intervalMode: 'auto' }); return; }
+    if (paceBtn) {
+      if (paceBtn.dataset.pace === 'off') void pushLivingWorld({ autoPulse: false });
+      else void pushLivingWorld({ autoPulse: true, intervalMode: 'auto' });
+      return;
+    }
 
     const intervalBtn = target?.closest?.('[data-interval]');
     if (intervalBtn) {
       const iv = Number(intervalBtn.dataset.interval);
-      if (Number.isFinite(iv)) void pushLivingWorld({ intervalMode: 'fixed', interval: iv });
+      if (Number.isFinite(iv)) void pushLivingWorld({ autoPulse: true, intervalMode: 'fixed', interval: iv });
       return;
     }
 
@@ -2495,8 +2575,6 @@ export function setup(ctx) {
       }
     } else if (act === 'toggleWorldEnabled') {
       void pushLivingWorld({ worldEnabled: !state.livingWorld.worldEnabled });
-    } else if (act === 'toggleAutoPulse') {
-      void pushLivingWorld({ autoPulse: !state.livingWorld.autoPulse });
     } else if (act === 'toggleQuietGuard') {
       void pushLivingWorld({ quietGuard: !state.livingWorld.quietGuard });
     } else if (act === 'toggleAutoDetect') {
@@ -2507,6 +2585,7 @@ export function setup(ctx) {
       showNpcList = !showNpcList;
       if (showNpcList) showCastForm = false;
       else editingCastId = null;
+      saveUiPrefs();
       syncPulseUI();
       if (showNpcList) {
         npcPanelEl?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
@@ -2530,6 +2609,7 @@ export function setup(ctx) {
       showCastForm = !showCastForm;
       if (showCastForm) {
         showNpcList = false;
+        saveUiPrefs();
         editingCastId = null;
       }
       syncPulseUI();
@@ -2567,6 +2647,7 @@ export function setup(ctx) {
       addCustomBan();
     } else if (act === 'togglePreview') {
       showPreview = !showPreview;
+      saveUiPrefs();
       syncPreviewAndFooter();
     }
   });
@@ -2614,7 +2695,7 @@ export function setup(ctx) {
   mountIntoTopBar();
   mountTimer = setTimeout(mountIntoTopBar, 320);
   mountTimer2 = setTimeout(mountIntoTopBar, 1100);
-  healthInterval = setInterval(mountIntoTopBar, 450);
+  healthInterval = setInterval(() => mountIntoTopBar(false), 550);
   void rpc('sd_get').then((r) => { silentGetFailCount = 0; applyStateResponse(r); }).catch((err) => handleRpcError('sd_get', err, true));
 
   return () => {
