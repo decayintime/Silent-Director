@@ -1,5 +1,9 @@
 /**
- * Silent Director v1.3.3 — Lumiverse Spindle Frontend (dist/frontend.js)
+ * Silent Director v1.3.4 — Lumiverse Spindle Frontend (dist/frontend.js)
+ *
+ * Release v1.3.4 (Semi-Transparent AMOLED Recolor on v1.3.3/v1.2.8 Base):
+ * - Recolors the static CSS directly to semi-transparent pitch-black AMOLED glass with crisp
+ *   white/silver accents and hairline borders (zero theme switcher, zero CSS vars, zero touch hacks).
  *
  * Release v1.3.3 (Clean Rollback to v1.2.8 Base):
  * - Reverts UI & CSS completely back to the working v1.2.8 Velvet Plum layout (removes theme engine & touch hacks).
@@ -23,7 +27,7 @@
  * - Cleans up unused CSS/dead UI branches while keeping every feature intact.
  */
 
-const EXPECTED_BACKEND = '1.3.3';
+const EXPECTED_BACKEND = '1.3.4';
 
 const TOPBAR_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
@@ -143,7 +147,7 @@ const STYLE_CSS = `
   border: 0 !important;
   border-radius: 10px !important;
   background: transparent !important;
-  color: rgba(244, 239, 243, 0.88);
+  color: rgba(244, 244, 245, 0.88);
   cursor: pointer !important;
   flex: 0 0 auto !important;
   -webkit-tap-highlight-color: transparent !important;
@@ -156,8 +160,8 @@ const STYLE_CSS = `
 }
 #sd_topbar_btn:active { transform: scale(0.92) !important; }
 #sd_topbar_btn.open {
-  background: rgba(239, 183, 202, 0.2) !important;
-  color: #f8dce5 !important;
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: #ffffff !important;
 }
 #sd_topbar_btn .sd-tb-badge {
   position: absolute !important;
@@ -167,14 +171,14 @@ const STYLE_CSS = `
   height: 14px !important;
   padding: 0 3.5px !important;
   border-radius: 999px !important;
-  background: #efb7ca !important;
-  color: #19121e !important;
+  background: #f4f4f5 !important;
+  color: #000000 !important;
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif !important;
   font-size: 9px !important;
   font-weight: 900 !important;
   line-height: 14px !important;
   text-align: center !important;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45) !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65) !important;
   pointer-events: none !important;
 }
 #sd_topbar_btn .sd-tb-dot {
@@ -184,8 +188,8 @@ const STYLE_CSS = `
   width: 6px !important;
   height: 6px !important;
   border-radius: 50% !important;
-  background: #efb7ca !important;
-  box-shadow: 0 0 6px rgba(239, 183, 202, 0.85) !important;
+  background: #f4f4f5 !important;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.72) !important;
   pointer-events: none !important;
 }
 
@@ -194,12 +198,12 @@ const STYLE_CSS = `
   position: fixed !important;
   inset: 0 !important;
   z-index: 41050 !important;
-  background: rgba(8, 6, 14, 0.44) !important;
+  background: rgba(0, 0, 0, 0.30) !important;
   opacity: 0 !important;
   pointer-events: none !important;
   transition: opacity 0.18s ease !important;
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif !important;
-  color: #f4eff3 !important;
+  color: #f4f4f5 !important;
 }
 #sd_overlay.open {
   opacity: 1 !important;
@@ -209,6 +213,10 @@ const STYLE_CSS = `
   box-sizing: border-box !important;
   margin: 0;
   padding: 0;
+}
+#sd_overlay select option {
+  background: #0a0a0c !important;
+  color: #f4f4f5 !important;
 }
 
 #sd_overlay .sd-dropdown {
@@ -220,11 +228,11 @@ const STYLE_CSS = `
   display: flex !important;
   flex-direction: column !important;
   border-radius: 22px !important;
-  background: linear-gradient(180deg, rgba(30, 22, 42, 0.96) 0%, rgba(18, 15, 26, 0.98) 100%) !important;
+  background: rgba(0, 0, 0, 0.66) !important;
   backdrop-filter: blur(12px) saturate(135%) !important;
   -webkit-backdrop-filter: blur(12px) saturate(135%) !important;
-  border: 1px solid rgba(239, 183, 202, 0.24) !important;
-  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.03) inset !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.05) inset !important;
   overflow: hidden !important;
   transform: translateY(-8px) scale(0.975) !important;
   transform-origin: top right !important;
@@ -238,7 +246,7 @@ const STYLE_CSS = `
   align-items: center !important;
   justify-content: space-between !important;
   padding: 11px 14px 9px !important;
-  border-bottom: 1px solid rgba(239, 183, 202, 0.14) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.11) !important;
   flex: none !important;
 }
 #sd_overlay .sd-head-left {
@@ -252,7 +260,7 @@ const STYLE_CSS = `
   font-weight: 800 !important;
   letter-spacing: 0.06em !important;
   text-transform: uppercase !important;
-  color: #f8f2f5 !important;
+  color: #ffffff !important;
 }
 #sd_overlay .sd-chip-meta {
   font-size: 9px !important;
@@ -261,9 +269,9 @@ const STYLE_CSS = `
   text-transform: uppercase !important;
   padding: 2px 7px !important;
   border-radius: 999px !important;
-  background: rgba(239, 183, 202, 0.14) !important;
-  border: 1px solid rgba(239, 183, 202, 0.28) !important;
-  color: #f3c4d3 !important;
+  background: rgba(255, 255, 255, 0.11) !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  color: #e4e4e7 !important;
   flex: none !important;
 }
 #sd_overlay .sd-close {
@@ -272,7 +280,7 @@ const STYLE_CSS = `
   border-radius: 9px !important;
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
   background: rgba(255, 255, 255, 0.05) !important;
-  color: #efe7ec !important;
+  color: #f4f4f5 !important;
   display: grid !important;
   place-items: center !important;
   cursor: pointer !important;
@@ -320,7 +328,7 @@ const STYLE_CSS = `
   top: 0 !important;
   bottom: 0 !important;
   width: 1px !important;
-  background: rgba(239, 183, 202, 0.42) !important;
+  background: rgba(255, 255, 255, 0.34) !important;
   pointer-events: none !important;
 }
 #sd_overlay .sd-sec.first.side-left::before { top: 15px !important; }
@@ -331,7 +339,7 @@ const STYLE_CSS = `
   top: 0 !important;
   bottom: 0 !important;
   width: 1px !important;
-  background: rgba(239, 183, 202, 0.42) !important;
+  background: rgba(255, 255, 255, 0.34) !important;
   pointer-events: none !important;
 }
 
@@ -341,8 +349,8 @@ const STYLE_CSS = `
   width: 10px !important;
   height: 10px !important;
   border-radius: 50% !important;
-  background: #1c1528 !important;
-  border: 1.5px solid rgba(239, 183, 202, 0.72) !important;
+  background: rgba(0, 0, 0, 0.85) !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.56) !important;
   pointer-events: none !important;
   z-index: 2 !important;
   transition: background 0.16s ease, box-shadow 0.16s ease !important;
@@ -351,9 +359,9 @@ const STYLE_CSS = `
 #sd_overlay .sd-sec.side-right .sd-node { right: 0.5px !important; }
 #sd_overlay .sd-sec.open .sd-node,
 #sd_overlay .sd-sec.active .sd-node {
-  background: #efb7ca !important;
-  border-color: #fdeaf0 !important;
-  box-shadow: 0 0 8px rgba(239, 183, 202, 0.65) !important;
+  background: #f4f4f5 !important;
+  border-color: #ffffff !important;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.55) !important;
 }
 
 #sd_overlay .sd-elbow {
@@ -371,34 +379,34 @@ const STYLE_CSS = `
 }
 #sd_overlay .sd-elbow.l2r::before {
   left: 0 !important; top: 0 !important;
-  border-left: 1px solid rgba(239, 183, 202, 0.42) !important;
-  border-bottom: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.34) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.34) !important;
   border-bottom-left-radius: 12px !important;
 }
 #sd_overlay .sd-elbow.l2r::after {
   right: 0 !important; bottom: 0 !important;
-  border-right: 1px solid rgba(239, 183, 202, 0.42) !important;
-  border-top: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.34) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.34) !important;
   border-top-right-radius: 12px !important;
 }
 #sd_overlay .sd-elbow.r2l::before {
   right: 0 !important; top: 0 !important;
-  border-right: 1px solid rgba(239, 183, 202, 0.42) !important;
-  border-bottom: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.34) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.34) !important;
   border-bottom-right-radius: 12px !important;
 }
 #sd_overlay .sd-elbow.r2l::after {
   left: 0 !important; bottom: 0 !important;
-  border-left: 1px solid rgba(239, 183, 202, 0.42) !important;
-  border-top: 1px solid rgba(239, 183, 202, 0.42) !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.34) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.34) !important;
   border-top-left-radius: 12px !important;
 }
 #sd_overlay .sd-tail {
   position: relative !important;
   height: 12px !important;
   margin-left: 5px !important;
-  border-left: 1px solid rgba(239, 183, 202, 0.45) !important;
-  border-bottom: 1px solid rgba(239, 183, 202, 0.35) !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.34) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.28) !important;
   border-bottom-left-radius: 10px !important;
   width: 24px !important;
   pointer-events: none !important;
@@ -422,8 +430,8 @@ const STYLE_CSS = `
   width: 30px !important;
   height: 28px !important;
   border-radius: 9px !important;
-  background: #efb7ca !important;
-  color: #19121e !important;
+  background: #f4f4f5 !important;
+  color: #000000 !important;
   font-size: 11px !important;
   font-weight: 900 !important;
   letter-spacing: 0.02em !important;
@@ -443,14 +451,14 @@ const STYLE_CSS = `
   font-weight: 800 !important;
   letter-spacing: 0.05em !important;
   text-transform: uppercase !important;
-  color: #faf5f8 !important;
+  color: #fafafa !important;
   line-height: 1.1 !important;
 }
 #sd_overlay .sd-sec-sub {
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.02em !important;
-  color: rgba(244, 239, 243, 0.56) !important;
+  color: rgba(255, 255, 255, 0.58) !important;
   white-space: nowrap !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
@@ -460,9 +468,9 @@ const STYLE_CSS = `
   font-weight: 800 !important;
   padding: 2px 7px !important;
   border-radius: 999px !important;
-  background: rgba(239, 183, 202, 0.16) !important;
-  color: #f4cdd9 !important;
-  border: 1px solid rgba(239, 183, 202, 0.3) !important;
+  background: rgba(255, 255, 255, 0.11) !important;
+  color: #f4f4f5 !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
   flex: none !important;
 }
 #sd_overlay .sd-plus {
@@ -471,7 +479,7 @@ const STYLE_CSS = `
   border-radius: 8px !important;
   background: rgba(255, 255, 255, 0.06) !important;
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
-  color: #f4eff3 !important;
+  color: #f4f4f5 !important;
   display: grid !important;
   place-items: center !important;
   flex: none !important;
@@ -479,9 +487,9 @@ const STYLE_CSS = `
 }
 #sd_overlay .sd-sec.open .sd-plus {
   transform: rotate(45deg) !important;
-  background: rgba(239, 183, 202, 0.2) !important;
-  border-color: rgba(239, 183, 202, 0.48) !important;
-  color: #fdeaf0 !important;
+  background: rgba(255, 255, 255, 0.16) !important;
+  border-color: rgba(255, 255, 255, 0.36) !important;
+  color: #ffffff !important;
 }
 
 #sd_overlay .sd-sec-body {
@@ -490,8 +498,8 @@ const STYLE_CSS = `
   gap: 8px !important;
   padding: 10px !important;
   border-radius: 14px !important;
-  background: rgba(28, 25, 36, 0.94) !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
 }
 #sd_overlay .sd-sec.open .sd-sec-body { display: flex !important; }
 
@@ -513,17 +521,17 @@ const STYLE_CSS = `
   font-weight: 800 !important;
   letter-spacing: 0.07em !important;
   text-transform: uppercase !important;
-  color: rgba(244, 239, 243, 0.56) !important;
+  color: rgba(255, 255, 255, 0.58) !important;
 }
 #sd_overlay .sd-sub {
   font-size: 10.5px !important;
   line-height: 1.35 !important;
-  color: rgba(244, 239, 243, 0.62) !important;
+  color: rgba(255, 255, 255, 0.68) !important;
 }
 #sd_overlay .sd-mini-title {
   font-size: 12px !important;
   font-weight: 700 !important;
-  color: #faf5f8 !important;
+  color: #fafafa !important;
 }
 #sd_overlay .sd-dimmed {
   opacity: 0.42 !important;
@@ -536,9 +544,9 @@ const STYLE_CSS = `
   text-transform: uppercase !important;
   padding: 1.5px 6px !important;
   border-radius: 999px !important;
-  background: rgba(186, 174, 255, 0.14) !important;
-  border: 1px solid rgba(186, 174, 255, 0.3) !important;
-  color: #dcd5ff !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  color: #e4e4e7 !important;
 }
 
 /* Pastel-Pink Switch */
@@ -547,7 +555,7 @@ const STYLE_CSS = `
   height: 22px !important;
   border-radius: 999px !important;
   border: 1px solid rgba(255, 255, 255, 0.18) !important;
-  background: rgba(12, 10, 18, 0.72) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
   position: relative !important;
   cursor: pointer !important;
   flex: none !important;
@@ -565,12 +573,12 @@ const STYLE_CSS = `
   transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease !important;
 }
 #sd_overlay .sd-switch.on {
-  background: #efb7ca !important;
-  border-color: #fdeaf0 !important;
+  background: #f4f4f5 !important;
+  border-color: #ffffff !important;
 }
 #sd_overlay .sd-switch.on::after {
   transform: translateX(18px) !important;
-  background: #19121e !important;
+  background: #000000 !important;
 }
 
 /* Segmented Controls */
@@ -581,7 +589,7 @@ const STYLE_CSS = `
   border-radius: 8px !important;
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
   background: rgba(255, 255, 255, 0.04) !important;
-  color: rgba(244, 239, 243, 0.72) !important;
+  color: rgba(255, 255, 255, 0.74) !important;
   font-size: 10px !important;
   font-weight: 700 !important;
   cursor: pointer !important;
@@ -589,17 +597,17 @@ const STYLE_CSS = `
   white-space: nowrap !important;
 }
 #sd_overlay .sd-seg-btn.on {
-  background: #efb7ca !important;
-  border-color: #efb7ca !important;
-  color: #19121e !important;
+  background: #f4f4f5 !important;
+  border-color: #f4f4f5 !important;
+  color: #000000 !important;
 }
 
 /* Smart World Dice Box */
 #sd_overlay .sd-clock-box {
   padding: 8px 9px !important;
   border-radius: 10px !important;
-  background: rgba(0, 0, 0, 0.28) !important;
-  border: 1px solid rgba(239, 183, 202, 0.16) !important;
+  background: rgba(0, 0, 0, 0.32) !important;
+  border: 1px solid rgba(255, 255, 255, 0.13) !important;
   display: flex !important;
   flex-direction: column !important;
   gap: 6px !important;
@@ -612,13 +620,13 @@ const STYLE_CSS = `
   padding: 2px 6px !important;
   border-radius: 6px !important;
   background: rgba(255, 255, 255, 0.08) !important;
-  color: rgba(244, 239, 243, 0.8) !important;
+  color: rgba(255, 255, 255, 0.84) !important;
   flex: none !important;
 }
-#sd_overlay .sd-scene-tag.quiet { background: rgba(186, 174, 255, 0.2) !important; color: #e4dfff !important; }
-#sd_overlay .sd-scene-tag.public { background: rgba(239, 183, 202, 0.2) !important; color: #f8dce5 !important; }
-#sd_overlay .sd-scene-tag.transit { background: rgba(125, 211, 252, 0.18) !important; color: #bae6fd !important; }
-#sd_overlay .sd-scene-tag.idle { background: rgba(253, 224, 71, 0.14) !important; color: #fef08a !important; }
+#sd_overlay .sd-scene-tag.quiet { background: rgba(167, 139, 250, 0.18) !important; color: #e9e2ff !important; }
+#sd_overlay .sd-scene-tag.public { background: rgba(255, 255, 255, 0.16) !important; color: #ffffff !important; }
+#sd_overlay .sd-scene-tag.transit { background: rgba(125, 211, 252, 0.16) !important; color: #cceeff !important; }
+#sd_overlay .sd-scene-tag.idle { background: rgba(253, 224, 71, 0.12) !important; color: #fef08a !important; }
 
 #sd_overlay .sd-beat-grid { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 5px !important; }
 #sd_overlay .sd-pulse-chip {
@@ -626,7 +634,7 @@ const STYLE_CSS = `
   border-radius: 8px !important;
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
   background: rgba(255, 255, 255, 0.035) !important;
-  color: rgba(244, 239, 243, 0.78) !important;
+  color: rgba(255, 255, 255, 0.82) !important;
   cursor: pointer !important;
   text-align: left !important;
   display: flex !important;
@@ -641,40 +649,40 @@ const STYLE_CSS = `
   width: 100% !important;
 }
 #sd_overlay .sd-pulse-chip .sd-b-top { font-size: 10.5px !important; font-weight: 800 !important; }
-#sd_overlay .sd-pulse-chip .sd-b-pct { font-size: 9px !important; font-weight: 800 !important; color: #efb7ca !important; }
+#sd_overlay .sd-pulse-chip .sd-b-pct { font-size: 9px !important; font-weight: 800 !important; color: #f4f4f5 !important; }
 #sd_overlay .sd-pulse-chip .sd-b-sub { font-size: 9px !important; opacity: 0.68 !important; }
 #sd_overlay .sd-pulse-chip.held { opacity: 0.45 !important; }
-#sd_overlay .sd-pulse-chip.held .sd-b-pct { color: #dcd5ff !important; }
+#sd_overlay .sd-pulse-chip.held .sd-b-pct { color: rgba(255, 255, 255, 0.55) !important; }
 #sd_overlay .sd-pulse-chip.forced {
-  border-color: #efb7ca !important;
-  background: #efb7ca !important;
-  color: #19121e !important;
+  border-color: #f4f4f5 !important;
+  background: #f4f4f5 !important;
+  color: #000000 !important;
 }
 #sd_overlay .sd-pulse-chip.forced .sd-b-pct,
-#sd_overlay .sd-pulse-chip.forced .sd-b-sub { color: #19121e !important; opacity: 0.85 !important; }
+#sd_overlay .sd-pulse-chip.forced .sd-b-sub { color: #000000 !important; opacity: 0.85 !important; }
 
 #sd_overlay .sd-action-btn {
   padding: 5px 9px !important;
   border-radius: 9px !important;
-  border: 1px solid rgba(239, 183, 202, 0.45) !important;
-  background: rgba(239, 183, 202, 0.14) !important;
-  color: #f8dce5 !important;
+  border: 1px solid rgba(255, 255, 255, 0.34) !important;
+  background: rgba(255, 255, 255, 0.11) !important;
+  color: #ffffff !important;
   font-size: 10px !important;
   font-weight: 800 !important;
   cursor: pointer !important;
   flex: none !important;
 }
 #sd_overlay .sd-action-btn.on {
-  background: #efb7ca !important;
-  border-color: #efb7ca !important;
-  color: #19121e !important;
+  background: #f4f4f5 !important;
+  border-color: #f4f4f5 !important;
+  color: #000000 !important;
 }
 #sd_overlay .sd-ghost-btn {
   padding: 3.5px 7px !important;
   border-radius: 999px !important;
-  border: 1px solid rgba(239, 183, 202, 0.34) !important;
-  background: rgba(239, 183, 202, 0.1) !important;
-  color: #f4cdd9 !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  background: rgba(255, 255, 255, 0.09) !important;
+  color: #f4f4f5 !important;
   font-size: 9.5px !important;
   font-weight: 800 !important;
   cursor: pointer !important;
@@ -682,14 +690,14 @@ const STYLE_CSS = `
   white-space: nowrap !important;
 }
 #sd_overlay .sd-ghost-btn.on {
-  background: #efb7ca !important;
-  border-color: #efb7ca !important;
-  color: #19121e !important;
+  background: #f4f4f5 !important;
+  border-color: #f4f4f5 !important;
+  color: #000000 !important;
 }
 #sd_overlay .sd-ghost-btn.off {
   border-color: rgba(255, 255, 255, 0.14) !important;
   background: rgba(255, 255, 255, 0.04) !important;
-  color: rgba(244, 239, 243, 0.56) !important;
+  color: rgba(255, 255, 255, 0.58) !important;
 }
 #sd_overlay .sd-ghost-btn.danger {
   border-color: rgba(248, 113, 113, 0.38) !important;
@@ -710,17 +718,17 @@ const STYLE_CSS = `
   cursor: pointer !important;
   border: 1px solid rgba(255, 255, 255, 0.14) !important;
   background: rgba(255, 255, 255, 0.04) !important;
-  color: rgba(244, 239, 243, 0.78) !important;
+  color: rgba(255, 255, 255, 0.82) !important;
 }
 #sd_overlay .sd-cast-chip.active {
-  background: #efb7ca !important;
-  border-color: #efb7ca !important;
-  color: #19121e !important;
+  background: #f4f4f5 !important;
+  border-color: #f4f4f5 !important;
+  color: #000000 !important;
 }
 #sd_overlay .sd-cast-chip.offscreen {
-  border-color: rgba(239, 183, 202, 0.48) !important;
-  background: rgba(239, 183, 202, 0.12) !important;
-  color: #f6d4df !important;
+  border-color: rgba(255, 255, 255, 0.36) !important;
+  background: rgba(255, 255, 255, 0.10) !important;
+  color: #f4f4f5 !important;
 }
 #sd_overlay .sd-cast-chip.muted {
   opacity: 0.45 !important;
@@ -733,8 +741,8 @@ const STYLE_CSS = `
   text-transform: uppercase !important;
   padding: 1px 4px !important;
   border-radius: 4px !important;
-  background: rgba(186, 174, 255, 0.22) !important;
-  color: #e4dfff !important;
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #f4f4f5 !important;
 }
 #sd_overlay .sd-pin-tag {
   font-size: 7.5px !important;
@@ -743,13 +751,13 @@ const STYLE_CSS = `
   text-transform: uppercase !important;
   padding: 1px 4px !important;
   border-radius: 4px !important;
-  background: rgba(239, 183, 202, 0.22) !important;
-  color: #f8dce5 !important;
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: #ffffff !important;
 }
 #sd_overlay .sd-cast-chip.active .sd-auto-tag,
 #sd_overlay .sd-cast-chip.active .sd-pin-tag {
-  background: rgba(25, 18, 30, 0.2) !important;
-  color: #19121e !important;
+  background: rgba(0, 0, 0, 0.16) !important;
+  color: #000000 !important;
 }
 #sd_overlay .sd-cast-state { font-size: 8.5px !important; font-weight: 900 !important; text-transform: uppercase !important; opacity: 0.8 !important; }
 #sd_overlay .sd-x {
@@ -773,14 +781,14 @@ const STYLE_CSS = `
   gap: 7px !important;
   padding: 8px !important;
   border-radius: 11px !important;
-  background: rgba(0, 0, 0, 0.3) !important;
-  border: 1px solid rgba(239, 183, 202, 0.22) !important;
+  background: rgba(0, 0, 0, 0.34) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
 }
 #sd_overlay .sd-npc-panel.open { display: flex !important; }
 #sd_overlay .sd-npc-list-meta {
   font-size: 9.5px !important;
   line-height: 1.3 !important;
-  color: rgba(244, 239, 243, 0.58) !important;
+  color: rgba(255, 255, 255, 0.62) !important;
 }
 #sd_overlay .sd-npc-card {
   display: flex !important;
@@ -792,8 +800,8 @@ const STYLE_CSS = `
   border: 1px solid rgba(255, 255, 255, 0.09) !important;
 }
 #sd_overlay .sd-npc-card.editing {
-  background: rgba(239, 183, 202, 0.07) !important;
-  border-color: rgba(239, 183, 202, 0.42) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.34) !important;
 }
 #sd_overlay .sd-npc-card-top {
   display: flex !important;
@@ -812,7 +820,7 @@ const STYLE_CSS = `
 #sd_overlay .sd-npc-name {
   font-size: 11.5px !important;
   font-weight: 800 !important;
-  color: #faf5f8 !important;
+  color: #fafafa !important;
 }
 #sd_overlay .sd-npc-status-pill {
   white-space: nowrap !important;
@@ -823,18 +831,18 @@ const STYLE_CSS = `
   border-radius: 999px !important;
   border: 1px solid rgba(255, 255, 255, 0.14) !important;
   background: rgba(255, 255, 255, 0.06) !important;
-  color: rgba(244, 239, 243, 0.8) !important;
+  color: rgba(255, 255, 255, 0.84) !important;
   cursor: pointer !important;
 }
 #sd_overlay .sd-npc-status-pill.active {
-  background: #efb7ca !important;
-  border-color: #efb7ca !important;
-  color: #19121e !important;
+  background: #f4f4f5 !important;
+  border-color: #f4f4f5 !important;
+  color: #000000 !important;
 }
 #sd_overlay .sd-npc-status-pill.offscreen {
-  background: rgba(239, 183, 202, 0.14) !important;
-  border-color: rgba(239, 183, 202, 0.42) !important;
-  color: #f6d4df !important;
+  background: rgba(255, 255, 255, 0.11) !important;
+  border-color: rgba(255, 255, 255, 0.34) !important;
+  color: #f4f4f5 !important;
 }
 #sd_overlay .sd-npc-status-pill.muted {
   opacity: 0.52 !important;
@@ -849,13 +857,13 @@ const STYLE_CSS = `
 #sd_overlay .sd-npc-detail {
   font-size: 9.5px !important;
   line-height: 1.32 !important;
-  color: rgba(244, 239, 243, 0.64) !important;
+  color: rgba(255, 255, 255, 0.68) !important;
   word-break: break-word !important;
 }
 #sd_overlay .sd-npc-snippet {
   font-size: 9px !important;
   line-height: 1.28 !important;
-  color: rgba(220, 213, 255, 0.72) !important;
+  color: rgba(228, 228, 231, 0.72) !important;
   font-style: italic !important;
   word-break: break-word !important;
 }
@@ -874,8 +882,8 @@ const STYLE_CSS = `
   gap: 6px !important;
   padding: 8px !important;
   border-radius: 10px !important;
-  background: rgba(0, 0, 0, 0.26) !important;
-  border: 1px dashed rgba(239, 183, 202, 0.34) !important;
+  background: rgba(0, 0, 0, 0.34) !important;
+  border: 1px dashed rgba(255, 255, 255, 0.24) !important;
 }
 #sd_overlay .sd-form.open { display: flex !important; }
 #sd_overlay .sd-input {
@@ -883,13 +891,13 @@ const STYLE_CSS = `
   padding: 6px 9px !important;
   border-radius: 9px !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  background: rgba(0, 0, 0, 0.36) !important;
+  background: rgba(0, 0, 0, 0.45) !important;
   color: #fff !important;
   font-family: inherit !important;
   font-size: 11.5px !important;
   outline: none !important;
 }
-#sd_overlay .sd-input:focus { border-color: rgba(239, 183, 202, 0.72) !important; }
+#sd_overlay .sd-input:focus { border-color: rgba(255, 255, 255, 0.68) !important; }
 #sd_overlay .sd-icon-inp { width: 42px !important; text-align: center !important; flex: none !important; }
 
 /* Dials Grid */
@@ -901,15 +909,15 @@ const STYLE_CSS = `
   border-radius: 10px !important;
   border: 1px solid rgba(255, 255, 255, 0.085) !important;
   background: rgba(255, 255, 255, 0.03) !important;
-  color: #f4eff3 !important;
+  color: #f4f4f5 !important;
   cursor: pointer !important;
   display: flex !important;
   flex-direction: column !important;
   gap: 2px !important;
 }
 #sd_overlay .sd-dial.on {
-  background: rgba(239, 183, 202, 0.22) !important;
-  border-color: rgba(239, 183, 202, 0.78) !important;
+  background: rgba(255, 255, 255, 0.16) !important;
+  border-color: rgba(255, 255, 255, 0.72) !important;
 }
 #sd_overlay .sd-dial-top {
   display: flex !important;
@@ -919,8 +927,8 @@ const STYLE_CSS = `
   font-weight: 700 !important;
   line-height: 1.2 !important;
 }
-#sd_overlay .sd-dial-desc { font-size: 9px !important; color: rgba(244, 239, 243, 0.54) !important; line-height: 1.2 !important; }
-#sd_overlay .sd-dial.on .sd-dial-desc { color: #f8dce5 !important; }
+#sd_overlay .sd-dial-desc { font-size: 9px !important; color: rgba(255, 255, 255, 0.58) !important; line-height: 1.2 !important; }
+#sd_overlay .sd-dial.on .sd-dial-desc { color: #ffffff !important; }
 #sd_overlay .sd-dial.is-custom { padding-right: 22px !important; }
 #sd_overlay .sd-dial.is-custom .sd-dial-desc {
   display: -webkit-box !important;
@@ -937,7 +945,7 @@ const STYLE_CSS = `
   border-radius: 50% !important;
   border: 0 !important;
   background: rgba(255, 255, 255, 0.08) !important;
-  color: rgba(244, 239, 243, 0.65) !important;
+  color: rgba(255, 255, 255, 0.68) !important;
   font-size: 11px !important;
   line-height: 17px !important;
   text-align: center !important;
@@ -954,14 +962,14 @@ const STYLE_CSS = `
   font-size: 10.5px !important;
   font-weight: 600 !important;
   cursor: pointer !important;
-  border: 1px solid rgba(239, 183, 202, 0.42) !important;
-  background: rgba(239, 183, 202, 0.14) !important;
-  color: #f6d4df !important;
+  border: 1px solid rgba(255, 255, 255, 0.34) !important;
+  background: rgba(255, 255, 255, 0.11) !important;
+  color: #f4f4f5 !important;
 }
 #sd_overlay .sd-chip.suggest {
   border-color: rgba(255, 255, 255, 0.12) !important;
   background: rgba(255, 255, 255, 0.04) !important;
-  color: rgba(244, 239, 243, 0.66) !important;
+  color: rgba(255, 255, 255, 0.70) !important;
 }
 
 /* Preview */
@@ -969,7 +977,7 @@ const STYLE_CSS = `
   margin: 6px 0 4px 18px !important;
   border: 0 !important;
   background: transparent !important;
-  color: rgba(239, 183, 202, 0.78) !important;
+  color: rgba(255, 255, 255, 0.72) !important;
   font-size: 10px !important;
   font-weight: 700 !important;
   letter-spacing: 0.04em !important;
@@ -981,11 +989,11 @@ const STYLE_CSS = `
   margin: 0 0 6px 18px !important;
   padding: 8px 10px !important;
   border-radius: 10px !important;
-  background: rgba(0, 0, 0, 0.34) !important;
-  border: 1px dashed rgba(239, 183, 202, 0.3) !important;
+  background: rgba(0, 0, 0, 0.45) !important;
+  border: 1px dashed rgba(255, 255, 255, 0.24) !important;
   font-size: 10.5px !important;
   line-height: 1.4 !important;
-  color: rgba(244, 212, 223, 0.88) !important;
+  color: rgba(244, 244, 245, 0.90) !important;
   white-space: pre-wrap !important;
   word-break: break-word !important;
 }
@@ -999,13 +1007,13 @@ const STYLE_CSS = `
   gap: 8px !important;
   padding: 7px 7px 7px 14px !important;
   border-radius: 14px !important;
-  background: #efb7ca !important;
-  color: #19121e !important;
+  background: rgba(244, 244, 245, 0.92) !important;
+  color: #000000 !important;
 }
 #sd_overlay .sd-footer-status {
   border: 0 !important;
   background: transparent !important;
-  color: #19121e !important;
+  color: #000000 !important;
   font-size: 10.5px !important;
   font-weight: 900 !important;
   letter-spacing: 0.04em !important;
@@ -1023,8 +1031,8 @@ const STYLE_CSS = `
   padding: 0 10px !important;
   border-radius: 9px !important;
   border: 0 !important;
-  background: #1a1522 !important;
-  color: #f4dce4 !important;
+  background: #000000 !important;
+  color: #ffffff !important;
   font-size: 9.5px !important;
   font-weight: 800 !important;
   letter-spacing: 0.05em !important;
@@ -1647,7 +1655,7 @@ export function setup(ctx) {
 
               <div class="sd-clock-box">
                 <div class="sd-row">
-                  <span class="sd-sub" id="sd_clock_txt" style="color:#f8f2f5 !important;font-weight:700;">Auto dice ready</span>
+                  <span class="sd-sub" id="sd_clock_txt" style="color:#ffffff !important;font-weight:700;">Auto dice ready</span>
                   <span class="sd-scene-tag" id="sd_scene_tag">Neutral</span>
                 </div>
                 <div class="sd-beat-grid">
@@ -1684,7 +1692,7 @@ export function setup(ctx) {
                 <!-- Inline Editable NPC List Panel -->
                 <div class="sd-npc-panel" id="sd_npc_panel">
                   <div class="sd-row">
-                    <span class="sd-label" style="color:#f4cdd9 !important;">Scanned & Pinned NPCs</span>
+                    <span class="sd-label" style="color:#f4f4f5 !important;">Scanned & Pinned NPCs</span>
                     <div style="display:flex;align-items:center;gap:5px;">
                       <button type="button" class="sd-ghost-btn" id="sd_rescan_btn" data-act="rescanNpcs">Rescan</button>
                       <button type="button" class="sd-ghost-btn off" data-act="toggleNpcList">Close</button>
@@ -2011,7 +2019,7 @@ export function setup(ctx) {
             return `
               <div class="sd-npc-card editing" data-npc-card="${esc(m.id)}" style="gap:6px;">
                 <div class="sd-row">
-                  <span class="sd-label" style="color:#f4cdd9 !important;">${isAuto ? 'Fix & Pin NPC' : 'Edit NPC'}</span>
+                  <span class="sd-label" style="color:#f4f4f5 !important;">${isAuto ? 'Fix & Pin NPC' : 'Edit NPC'}</span>
                   ${badge}
                 </div>
                 <input type="text" class="sd-input" id="sd_edit_name" maxlength="28" value="${esc(m.name)}" placeholder="Name" />
