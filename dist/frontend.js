@@ -1,8 +1,17 @@
-
 /**
- * Silent Director v1.2.3 — Lumiverse Spindle Frontend (dist/frontend.js)
+ * Silent Director v1.2.5 — Lumiverse Spindle Frontend (dist/frontend.js)
  *
- * Updates in v1.2.3:
+ * Updates in v1.2.5:
+ * - Pairs with backend v1.2.5 (XML dialogue-tag speaker extraction, movement/action-beat dialogue detection,
+ *   Korean/Japanese vocatives, meta/reasoning stripping).
+ *
+ * Previous v1.2.4:
+ * - Fixes CSS `!important` display leaks (`Hidden Auto-Scans` empty box + duplicate empty-state text under open List)
+ *   by using `.sd-hidden { display: none !important; }` across all conditional UI blocks.
+ * - Shows clearer cooldown wording (`Cooldown — next reply skips auto roll`) instead of bare `~0% chance`.
+ * - Shows scanned character count in List diagnostics.
+ *
+ * Previous v1.2.3:
  * - Adds `List (N)` button right beside `Roster: On` in Recurring NPCs (this chat only).
  * - Inline expandable NPC List panel showing every AUTO-scanned and PINNED NPC for this chat:
  *   - Shows why Auto-Read picked up each name (`texted/called`, `spoke in chat`, `mentioned` + excerpt).
@@ -12,7 +21,7 @@
  *   - Hides duplicate compact chips underneath while `List` is open so mobile screens stay clean.
  */
 
-const EXPECTED_BACKEND = '1.2.3';
+const EXPECTED_BACKEND = '1.2.5';
 
 const TOPBAR_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
@@ -94,6 +103,7 @@ const DEFAULT_SCAN_STATUS = {
   lastScanAt: 0,
   msgCount: 0,
   foundCount: 0,
+  charsCount: 0,
   canRescan: false,
 };
 
@@ -1023,6 +1033,7 @@ const STYLE_CSS = `
   cursor: pointer !important;
   flex: none !important;
 }
+#sd_overlay .sd-hidden { display: none !important; }
 `;
 
 const esc = (s) =>
@@ -1588,7 +1599,7 @@ export function setup(ctx) {
                   </div>
                   <div class="sd-npc-list-meta" id="sd_npc_scan_meta">Not scanned yet — send 1 reply in this chat.</div>
                   <div id="sd_npc_list_rows" style="display:flex;flex-direction:column;gap:6px;"></div>
-                  <div class="sd-dismissed-box" id="sd_dismissed_box" style="display:none;">
+                  <div class="sd-dismissed-box sd-hidden" id="sd_dismissed_box">
                     <div class="sd-row">
                       <span class="sd-label" style="font-size:8.5px;">Hidden Auto-Scans</span>
                       <button type="button" class="sd-ghost-btn off" data-act="resetDismissed">Restore all</button>
@@ -1626,7 +1637,7 @@ export function setup(ctx) {
             <i class="sd-node"></i>
             <button type="button" class="sd-sec-head" data-sec="dials">
               <span class="sd-plus">${PLUS_SVG}</span>
-              <span class="sd-sec-pill" id="sd_dials_pill" style="display:none;">0</span>
+              <span class="sd-sec-pill sd-hidden" id="sd_dials_pill">0</span>
               <span class="sd-sec-titles">
                 <span class="sd-sec-title">Director Dials</span>
                 <span class="sd-sec-sub">world · pacing · templates · whisper</span>
@@ -1695,7 +1706,7 @@ export function setup(ctx) {
                 <span class="sd-sec-title">Anti-Slop</span>
                 <span class="sd-sec-sub">persistent shield · custom bans</span>
               </span>
-              <span class="sd-sec-pill" id="sd_slop_pill" style="display:none;">ON</span>
+              <span class="sd-sec-pill sd-hidden" id="sd_slop_pill">ON</span>
               <span class="sd-plus">${PLUS_SVG}</span>
             </button>
             <div class="sd-sec-body">
@@ -1727,8 +1738,8 @@ export function setup(ctx) {
             </div>
           </div>
 
-          <button type="button" class="sd-preview-toggle" id="sd_preview_toggle" data-act="togglePreview" style="display:none;">Show Prompt Preview</button>
-          <div class="sd-preview" id="sd_preview" style="display:none;"></div>
+          <button type="button" class="sd-preview-toggle sd-hidden" id="sd_preview_toggle" data-act="togglePreview">Show Prompt Preview</button>
+          <div class="sd-preview sd-hidden" id="sd_preview"></div>
           <div class="sd-tail"></div>
         </div>
       </div>
@@ -1870,7 +1881,7 @@ export function setup(ctx) {
       const autoCount = cast.filter((m) => m.source === 'auto').length;
       const pinCount = cast.filter((m) => m.source !== 'auto').length;
       npcScanMetaEl.textContent =
-        `Last scan ${formatAgo(ss.lastScanAt)} (${ss.msgCount} msgs) · ${autoCount} auto, ${pinCount} pinned${quietHint}`;
+        `Last scan ${formatAgo(ss.lastScanAt)} (${ss.msgCount} msgs${ss.charsCount ? `, ${ss.charsCount >= 1000 ? (ss.charsCount / 1000).toFixed(1) + 'k' : ss.charsCount}ch` : ''}) · ${autoCount} auto, ${pinCount} pinned${quietHint}`;
     } else {
       const autoCount = cast.filter((m) => m.source === 'auto').length;
       const pinCount = cast.filter((m) => m.source !== 'auto').length;
@@ -1950,7 +1961,7 @@ export function setup(ctx) {
 
     const hiddenNames = Array.isArray(lw.dismissedNames) ? lw.dismissedNames : [];
     if (hiddenNames.length > 0) {
-      dismissedBoxEl.style.display = 'flex';
+      dismissedBoxEl.classList.remove('sd-hidden');
       dismissedChipsEl.innerHTML = hiddenNames
         .map(
           (nm) =>
@@ -1958,7 +1969,7 @@ export function setup(ctx) {
         )
         .join('');
     } else {
-      dismissedBoxEl.style.display = 'none';
+      dismissedBoxEl.classList.add('sd-hidden');
       dismissedChipsEl.innerHTML = '';
     }
   }
@@ -1978,7 +1989,7 @@ export function setup(ctx) {
     } else if (ps.heldByQuiet) {
       pulsePillEl.textContent = 'HOLD';
     } else if (lw.intervalMode === 'auto') {
-      pulsePillEl.textContent = `${ps.nextChancePct}%`;
+      pulsePillEl.textContent = ps.nextChancePct === 0 ? 'COOL' : `${ps.nextChancePct}%`;
     } else {
       pulsePillEl.textContent = `${ps.turnCount}/${lw.interval}`;
     }
@@ -2005,7 +2016,7 @@ export function setup(ctx) {
       clockTxtEl.textContent = 'Paused — private / bedroom scene';
     } else if (lw.intervalMode === 'auto') {
       const lastBit = ps.lastPulseKind ? ` · Last: ${PULSE_NAME[ps.lastPulseKind]}` : '';
-      clockTxtEl.textContent = `Next reply: ~${ps.nextChancePct}% chance to roll${lastBit}`;
+      clockTxtEl.textContent = ps.nextChancePct === 0 ? `Cooldown — skips next reply${lastBit}` : `Next reply: ~${ps.nextChancePct}% chance to roll${lastBit}`;
     } else {
       const lastBit = ps.lastPulseKind ? ` · Last: ${PULSE_NAME[ps.lastPulseKind]}` : '';
       clockTxtEl.textContent = `Rolls in ${ps.turnsLeft} ${ps.turnsLeft === 1 ? 'reply' : 'replies'}${lastBit}`;
@@ -2044,9 +2055,9 @@ export function setup(ctx) {
 
     // Hide duplicate compact chips underneath while the detailed NPC List is open
     if (showNpcList) {
-      castChipsEl.style.display = 'none';
+      castChipsEl.classList.add('sd-hidden');
     } else {
-      castChipsEl.style.display = 'flex';
+      castChipsEl.classList.remove('sd-hidden');
       if (!lw.cast.length) {
         const hiddenHint = lw.dismissedCount > 0 ? ` (${lw.dismissedCount} hidden in List)` : '';
         castChipsEl.innerHTML = `<span class="sd-sub">${
@@ -2078,14 +2089,14 @@ export function setup(ctx) {
 
   function syncDialsUI() {
     const n = armedCount();
-    dialsPillEl.style.display = n > 0 ? 'inline-block' : 'none';
+    dialsPillEl.classList.toggle('sd-hidden', n <= 0);
     dialsPillEl.textContent = state.sticky ? `${n} LOCK` : String(n);
 
     newFormEl.classList.toggle('open', showNewForm);
     newToggleBtn.textContent = showNewForm ? 'Close' : '+ New';
 
     const customs = Array.isArray(state.customDials) ? state.customDials : [];
-    customGridEl.style.display = customs.length ? 'grid' : 'none';
+    customGridEl.classList.toggle('sd-hidden', !customs.length);
     customGridEl.innerHTML = customs
       .map(
         (d) => `
@@ -2111,7 +2122,7 @@ export function setup(ctx) {
 
   function syncAntiSlopUI() {
     const cfg = state.antiSlop;
-    slopPillEl.style.display = cfg.enabled ? 'inline-block' : 'none';
+    slopPillEl.classList.toggle('sd-hidden', !cfg.enabled);
     slopPillEl.textContent = cfg.level.toUpperCase();
     slopSwitchEl.classList.toggle('on', cfg.enabled);
 
@@ -2135,7 +2146,7 @@ export function setup(ctx) {
     const lowerSet = new Set(cfg.customBans.map((x) => x.toLowerCase()));
     const remaining = QUICK_BAN_SUGGESTIONS.filter((s) => !lowerSet.has(s.toLowerCase()));
     const wrap = overlay.querySelector('#sd_suggest_wrap');
-    if (wrap) wrap.style.display = remaining.length ? 'flex' : 'none';
+    if (wrap) wrap.classList.toggle('sd-hidden', !remaining.length);
     suggestChipsEl.innerHTML = remaining
       .map((s) => `<button type="button" class="sd-chip suggest" data-add-suggest="${esc(s)}">+ ${esc(s)}</button>`)
       .join('');
@@ -2143,9 +2154,9 @@ export function setup(ctx) {
 
   function syncPreviewAndFooter() {
     const hasPreview = Boolean(preview.trim());
-    previewToggleEl.style.display = hasPreview ? 'inline-block' : 'none';
+    previewToggleEl.classList.toggle('sd-hidden', !hasPreview);
     previewToggleEl.textContent = showPreview ? 'Hide Prompt Preview' : 'Show Prompt Preview';
-    previewEl.style.display = hasPreview && showPreview ? 'block' : 'none';
+    previewEl.classList.toggle('sd-hidden', !(hasPreview && showPreview));
     previewEl.textContent = preview;
 
     const n = armedCount();
@@ -2160,7 +2171,7 @@ export function setup(ctx) {
     } else if (ps.heldByQuiet) {
       parts.push('BEDROOM · HOLD');
     } else if (lw.intervalMode === 'auto') {
-      parts.push(`DICE: ${ps.nextChancePct}% · ${(SCENE_LABELS[ps.lastSceneMode] || 'NEUTRAL').toUpperCase()}`);
+      parts.push(`DICE: ${ps.nextChancePct === 0 ? 'COOL' : ps.nextChancePct + '%'} · ${(SCENE_LABELS[ps.lastSceneMode] || 'NEUTRAL').toUpperCase()}`);
     } else {
       parts.push(`ROLL ${ps.turnCount}/${lw.interval} · ${(SCENE_LABELS[ps.lastSceneMode] || 'NEUTRAL').toUpperCase()}`);
     }
