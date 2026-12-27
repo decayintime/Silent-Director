@@ -1,5 +1,8 @@
 /**
- * Silent Director v1.3.3 — Lumiverse Spindle Backend (dist/backend.js)
+ * Silent Director v1.3.4 — Lumiverse Spindle Backend (dist/backend.js)
+ *
+ * Release v1.3.4:
+ * - Version-matched pair with frontend v1.3.4 (semi-transparent AMOLED recolor only).
  *
  * Release v1.3.3 (Clean Rollback to v1.2.8 Base):
  * - Removes all theme switching code cleanly; returns to proven v1.2.8 state.
@@ -31,7 +34,7 @@
  * Operator-scoped safe: isolates state per `userId` and replies with `frontendSessionId`.
  */
 
-const BACKEND_VERSION = '1.3.3';
+const BACKEND_VERSION = '1.3.4';
 
 const DIALS = [
   // Living-World Dials (4)
