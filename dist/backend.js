@@ -1,5 +1,5 @@
 /**
- * Silent Director v1.2.5 — Lumiverse Spindle Backend (dist/backend.js)
+ * Silent Director v1.2.6 — Lumiverse Spindle Backend (dist/backend.js)
  *
  * New in v1.2.5:
  * - Extracts speaker names directly from custom XML/HTML dialogue tags BEFORE stripping tags
@@ -36,7 +36,7 @@
  * Operator-scoped safe: isolates state per `userId` and replies with `frontendSessionId`.
  */
 
-const BACKEND_VERSION = '1.2.5';
+const BACKEND_VERSION = '1.2.6';
 
 const DIALS = [
   // Living-World Dials (4)
@@ -140,6 +140,7 @@ const DEFAULT_ANTISLOP = {
 };
 
 const DEFAULT_LIVING_WORLD = {
+  worldEnabled: true,
   autoPulse: true,
   intervalMode: 'auto', // 'auto' (dice pacing) | 'fixed' (every N replies)
   interval: 4,
@@ -182,7 +183,7 @@ const EXCLUDED_STOPWORDS = new Set([
   'honestly','seriously','actually','literally','obviously','definitely','especially','apparently','unfortunately','thankfully','basically','technically','imagine','remember','forget','ignore','trust','relax','breathe','careful','whatever','whoever','meanwhile','darling','babe','sweetheart','honey','dear','angel','princess','idiot','moron','bastard','asshole','jerk','fucker','loser','coward','dude','bro','pal','buddy','mama','papa','lad','lass','lassie','fella','chap','bloke','custody','supply','security','hq','base','team','squad','unit','house','chapter','scene','note','narration','summary','memory','context','location','date','weather','mood','status','attire','outfit','thought','thoughts','relationship','pov','internal','monologue','reply','message','alert','notification','voicemail','email','update','report','warning','reminder','errand','frame','perimeter','vault','leave','pint','alright','yep','cool','sweet','fair','real','welcome','aye','nay','ye','oi','oy','oye','uh','um','hmm','huh','oh','ah','gettin','getting','fuckin','fucking','bullshit','arse','cunt','twat','piss','dick','nothing','something','anything','everything','line','sight','morning','evening','night',
   'four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety','hundred','thousand','million','fourth','fifth','sixth','seventh','eighth','ninth','tenth',
   'white','black','red','blue','green','grey','gray','pale','yellow','pink','purple','orange','brown','silver','gold','golden','blonde','blond','crimson','scarlet','violet','indigo','bright','dim','neon','transparent','clear',
-  'silence','shadow','shadows','breeze','music','traffic','fire','smoke','steam','frost','fog','mist','dust','metal','wood','steel','stone','thunder','lightning','sunlight','moonlight','warmth','chill','heat','smell','scent','sound','sounds','noise','footsteps','echo','echoes','tension','dread','panic','relief','guilt','anger','rage','grief','pride','shame','confusion','laughter','chuckle','breathing','heartbeat','pulse','blood','sweat','tears','tear','shiver','tremble','weight','moment','moments','second','seconds','minute','minutes','hour','hours','days','week','weeks','month','months','year','years','clock','doors','gate','lock','latch','windows','blinds','walls','corner','cushion','cushions','pillows','blanket','blankets','sheet','sheets','mattress','fridge','stove','oven','kettle','remote','camera','engine','tires','headlights','siren','sirens','bell','alarm','buzzer','delivery','bodies','body','skin','muscle','muscles','gaze','stare','brow','brows','eyebrow','eyebrows','mouth','lips','tongue','teeth','jaw','cheek','cheeks','neck','throat','shoulders','chest','ribs','stomach','waist','hip','hips','thigh','thighs','knee','knees','ankle','ankles','foot','feet','sock','socks','shoe','shoes','boot','boots','sleeve','sleeves','coat','hoodie','sweater','pants','jeans','skirt','dress','mask','hat','cap','glove','gloves','finger','fingers','thumb','thumbs','palm','palms','fist','fists','wrist','wrists','elbow','elbows','spine','brain','feeling','feelings','words','word','sentence','tone','scowl','glare','sigh','groan','whisper','murmur','chatter','rumble','click','knock','bang','thud','crash','rustle','patter','drizzle','downpour','splash','drip','cloud','clouds','horizon','city','town','balcony','patio','garden','yard','grass','tree','trees','leaf','leaves','branch','branches','flower','flowers','bird','birds','dog','dogs','cat','cats','cow','horse','cars','truck','plane','boat','ship','helicopter','lift','bench','lamp','lamps','candle','candles','flame','flames','spark','sparks','dirt','mud','sand','rock','rocks','wave','waves','tide','ocean','sea','lake','river','creek','pool','tub','sink','faucet','laptop','keyboard','tablet','radio','headset','headphones','earbuds','bags','box','boxes','paper','papers','file','files','folder','book','books','pen','pens','pencil','card','cards','coin','coins','bill','bills','money','cash','wallet','purse','strap','belt','zipper','button','buttons','mirror','lens','ribbon','string','rope','chain','tape','paint','ink','chalk','oil','grease','salt','sugar','spice','honey','garlic','chicken','rice','noodles','bread','cheese','butter','milk','whiskey','vodka','gin','rum','soda','juice','soup','cake','pie','pizza','pasta','steak','egg','eggs','meat','fish','fruit','berry','apple','lemon','lime','dinner','lunch','breakfast','snack','meal','drink','drinks','shot','sip','bite','step','steps','television','title','edit','lyric','lyrics','afternoon','overcast','cloudy','sunny','rainy','snowy','windy','humid','foggy','according','otherwise','however','therefore','besides','during','within','others','several','baby','doc','one','two','three',
+  'silence','shadow','shadows','breeze','music','traffic','fire','smoke','steam','frost','fog','mist','dust','metal','wood','steel','stone','thunder','lightning','sunlight','moonlight','warmth','chill','heat','smell','scent','sound','sounds','noise','footsteps','echo','echoes','tension','dread','panic','relief','guilt','anger','rage','grief','pride','shame','confusion','laughter','chuckle','breathing','heartbeat','pulse','blood','sweat','tears','tear','shiver','tremble','weight','moment','moments','second','seconds','minute','minutes','hour','hours','days','week','weeks','month','months','year','years','clock','doors','gate','lock','latch','windows','blinds','walls','corner','cushion','cushions','pillows','blanket','blankets','sheet','sheets','mattress','fridge','stove','oven','kettle','remote','camera','engine','tires','headlights','siren','sirens','bell','alarm','buzzer','delivery','bodies','body','skin','muscle','muscles','gaze','stare','brow','brows','eyebrow','eyebrows','mouth','lips','tongue','teeth','jaw','cheek','cheeks','neck','throat','shoulders','chest','ribs','stomach','waist','hip','hips','thigh','thighs','knee','knees','ankle','ankles','foot','feet','sock','socks','shoe','shoes','boot','boots','sleeve','sleeves','coat','hoodie','sweater','pants','jeans','skirt','dress','mask','hat','cap','glove','gloves','finger','fingers','thumb','thumbs','palm','palms','fist','fists','wrist','wrists','elbow','elbows','spine','brain','feeling','feelings','words','word','sentence','tone','scowl','glare','sigh','groan','whisper','murmur','chatter','rumble','click','knock','bang','thud','crash','rustle','patter','drizzle','downpour','splash','drip','cloud','clouds','horizon','city','town','balcony','patio','garden','yard','grass','tree','trees','leaf','leaves','branch','branches','flower','flowers','bird','birds','dog','dogs','cat','cats','cow','horse','cars','truck','plane','boat','ship','helicopter','lift','bench','lamp','lamps','candle','candles','flame','flames','spark','sparks','dirt','mud','sand','rock','rocks','wave','waves','tide','ocean','sea','lake','river','creek','pool','tub','sink','faucet','laptop','keyboard','tablet','radio','headset','headphones','earbuds','bags','box','boxes','paper','papers','file','files','folder','book','books','pen','pens','pencil','card','cards','coin','coins','bill','bills','money','cash','wallet','purse','strap','belt','zipper','button','buttons','mirror','lens','ribbon','string','rope','chain','tape','paint','ink','chalk','oil','grease','salt','sugar','spice','honey','garlic','chicken','rice','noodles','bread','cheese','butter','milk','whiskey','vodka','gin','rum','soda','juice','soup','cake','pie','pizza','pasta','steak','egg','eggs','meat','fish','fruit','berry','apple','lemon','lime','dinner','lunch','breakfast','snack','meal','drink','drinks','shot','sip','bite','step','steps','television','title','edit','lyric','lyrics','afternoon','overcast','cloudy','sunny','rainy','snowy','windy','humid','foggy','example','examples','sample','samples','placeholder','template','format','according','otherwise','however','therefore','besides','during','within','others','several','baby','doc','one','two','three',
 ]);
 
 const HTML_SKIP_NAME_TAGS = new Set([
@@ -379,6 +380,8 @@ function getTracker(st, chatKey) {
       lastScanMsgCount: 0,
       lastScanFound: 0,
       lastScanChars: 0,
+      lastMainChar: '',
+      autoExcludedChars: [],
       // RAM-only shallow snapshot of recent chat texts + excluded names for manual `Rescan`
       cachedTexts: [],
       cachedExcluded: [],
@@ -544,6 +547,7 @@ async function ensureState(userId) {
     if (savedWorld && typeof savedWorld === 'object') {
       const mode = savedWorld.intervalMode === 'fixed' ? 'fixed' : 'auto';
       st.livingWorld = {
+        worldEnabled: typeof savedWorld.worldEnabled === 'boolean' ? savedWorld.worldEnabled : true,
         autoPulse: typeof savedWorld.autoPulse === 'boolean' ? savedWorld.autoPulse : true,
         intervalMode: mode,
         interval: clampInterval(savedWorld.interval),
@@ -628,8 +632,57 @@ function addNameTokens(targetSet, raw) {
   for (const t of tokens) targetSet.add(t.toLowerCase());
 }
 
-function collectExcludedNames(messages, context) {
+function detectMainCharFromMessages(messages, context) {
+  if (context && typeof context === 'object') {
+    const direct = context.characterName || context.charName || context.char_name || (context.character && context.character.name);
+    if (direct && String(direct).trim()) return String(direct).trim().slice(0, 48);
+  }
+  if (!Array.isArray(messages) || !messages.length) return '';
+  // Look at non-system assistant/bot messages for dominant speaker header or `Name: dialogue`
+  const counts = new Map();
+  const reHdrCount = /^[\s—–―\-=_*•✦✧◆◇▪▸►|¦\/\[\]#()·:▁▂▃▄▅▆▇█▏▎▍▌▋▊▉░▒▓│┃┆┇┊┋║]{0,24}([A-Z][a-z]{1,14}(?:\s+[A-Z][a-z]{1,14})?)[\s—–―\-=_*•✦✧◆◇▪▸►|¦\/\[\]#()·:▁▂▃▄▅▆▇█▏▎▍▌▋▊▉░▒▓│┃┆┇┊┋║]{0,28}$/;
+  const reSpkAttr = /\b(?:speaker|character|char)\s*=\s*["']([^"'<>]{2,42})["']/i;
+  for (const m of messages) {
+    if (!m) continue;
+    const role = String(m.role || '').toLowerCase();
+    if (role === 'system' || role === 'user') continue;
+    if (m.name && String(m.name).trim()) {
+      const k = String(m.name).trim();
+      counts.set(k, (counts.get(k) || 0) + 3);
+    }
+    const raw = stripMetaBlocks(extractMessageText(m));
+    const attrM = raw.match(reSpkAttr);
+    if (attrM) {
+      const k = cleanAttrSpeaker(attrM[1]);
+      if (k && k.toLowerCase() !== 'example text') counts.set(k, (counts.get(k) || 0) + 2);
+    }
+    const lines = stripToScanLines(raw).split(/\n+/);
+    for (const ln of lines) {
+      const t = ln.trim();
+      if (!t || t.length > 68) continue;
+      const hm = t.match(reHdrCount);
+      if (hm && t !== hm[1]) {
+        const k = hm[1].trim();
+        if (k.toLowerCase() !== 'example text') counts.set(k, (counts.get(k) || 0) + 2);
+      }
+      const cm = t.match(/^([A-Z][a-z]{1,14}(?:\s+[A-Z][a-z]{1,14})?)\s*:\s*\S/);
+      if (cm) {
+        const k = cm[1].trim();
+        if (k.toLowerCase() !== 'example text') counts.set(k, (counts.get(k) || 0) + 1);
+      }
+    }
+  }
+  let best = '';
+  let bestN = 0;
+  for (const [k, n] of counts.entries()) {
+    if (n > bestN) { best = k; bestN = n; }
+  }
+  return best;
+}
+
+function collectExcludedNames(messages, context, detectedMainChar) {
   const excluded = new Set();
+  if (detectedMainChar) addNameTokens(excluded, detectedMainChar);
   if (context && typeof context === 'object') {
     addNameTokens(excluded, context.characterName);
     addNameTokens(excluded, context.charName);
@@ -694,6 +747,8 @@ function stripToScanLines(noMetaRaw) {
 function isCleanNpcName(rawName, excludedSet) {
   const clean = String(rawName || '').replace(/\s+/g, ' ').trim();
   if (!clean) return false;
+  const fullLow = clean.toLowerCase();
+  if (fullLow === 'example text' || fullLow === 'sample text') return false;
   const parts = clean.split(' ');
   if (parts.length < 1 || parts.length > 2) return false;
   for (const p of parts) {
@@ -1046,8 +1101,11 @@ function scanChatForNpcs(st, chatKey, messages, context, tracker) {
     text: extractMessageText(m).slice(0, 6000),
     name: m && m.name ? String(m.name).trim().slice(0, 48) : '',
   }));
-  const excluded = collectExcludedNames(messages, context);
+  const mainChar = detectMainCharFromMessages(messages, context);
+  const excluded = collectExcludedNames(messages, context, mainChar);
 
+  tracker.lastMainChar = mainChar;
+  tracker.autoExcludedChars = Array.from(excluded).slice(0, 16);
   tracker.cachedTexts = recentSlice;
   tracker.cachedExcluded = Array.from(excluded);
 
@@ -1250,7 +1308,7 @@ function buildDirective(st, chatKey, pulseToInject, sceneMode, isPreview) {
 
   const parts = [quietHold, castText, dialsText, pulseText, slopText].filter(Boolean);
 
-  if (isPreview && !pulseToInject && lw.autoPulse) {
+  if (isPreview && !pulseToInject && lw.worldEnabled && lw.autoPulse) {
     const tracker = getTracker(st, chatKey);
     const cast = getCombinedCast(lw, chatKey);
     if (lw.quietGuard && sceneMode === 'quiet') {
@@ -1323,6 +1381,7 @@ function serializeState(st, chatKey) {
       customBans: [...st.antiSlop.customBans],
     },
     livingWorld: {
+      worldEnabled: lw.worldEnabled,
       autoPulse: lw.autoPulse,
       intervalMode: lw.intervalMode,
       interval: lw.interval,
@@ -1338,6 +1397,8 @@ function serializeState(st, chatKey) {
       msgCount: tracker.lastScanMsgCount,
       foundCount: tracker.lastScanFound,
       charsCount: tracker.lastScanChars || 0,
+      mainChar: tracker.lastMainChar || '',
+      excludedCount: (tracker.autoExcludedChars || []).length,
       canRescan: Array.isArray(tracker.cachedTexts) && tracker.cachedTexts.length > 0,
     },
     pulseStatus: {
@@ -1437,7 +1498,7 @@ spindle.registerInterceptor(async (messages, context) => {
     }
   } else if (isRetry && tracker.turnCount === 0 && tracker.lastPulseKind && tracker.lastFiredTurn >= 0) {
     pulseToInject = quietHeld ? null : tracker.lastPulseKind;
-  } else if (lw.autoPulse) {
+  } else if (lw.worldEnabled && lw.autoPulse) {
     if (quietHeld) {
       if (!isDryRun) shouldPushState = true;
     } else if (hasManualWorldDial) {
@@ -1605,6 +1666,7 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
 
       case 'sd_set_living_world': {
         const raw = payload.livingWorld || {};
+        lw.worldEnabled = typeof raw.worldEnabled === 'boolean' ? raw.worldEnabled : lw.worldEnabled;
         lw.autoPulse = typeof raw.autoPulse === 'boolean' ? raw.autoPulse : lw.autoPulse;
         if (raw.intervalMode === 'auto' || raw.intervalMode === 'fixed') {
           lw.intervalMode = raw.intervalMode;
