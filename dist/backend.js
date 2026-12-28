@@ -1,5 +1,15 @@
 /**
- * Silent Director v1.3.4 — Lumiverse Spindle Backend (dist/backend.js)
+ * Silent Director v1.4.0 — Lumiverse Spindle Backend (dist/backend.js)
+ *
+ * Release v1.4.0:
+ * - Adds `04 CHEMISTRY` (per-chat in `chemistry.json`): bond stage (`off`/`wary`/`soft_spot`/`established`),
+ *   warmth register (`subtle`/`balanced`/`open`), scene-reactive split (public mask vs private softness,
+ *   active kiss/touch reciprocation, banter != cruel, pace-matched intimacy blocking unsolicited default
+ *   breeding/possessive tropes), 8 behavioral soft-tell chips, and 1-line custom tell.
+ * - Adds `05 VARIETY` (global in `variety.json`): Skip First Instinct (breaks "it's new" mode collapse
+ *   even on fresh chats), Auto-Rotate Regen (6 rotating opening angles on regen/swipe or manual Next Angle),
+ *   temp Mute Stuck Phrases box, and 1-turn Quick-Fix chips (`Too Mean`/`Too Robotic`/`Same Joke`/`Too Pushy`).
+ * - Both `04` and `05` run independently of `World Pulse` in the same single interceptor call.
  *
  * Release v1.3.4:
  * - Version-matched pair with frontend v1.3.4 (semi-transparent AMOLED recolor only).
@@ -34,7 +44,7 @@
  * Operator-scoped safe: isolates state per `userId` and replies with `frontendSessionId`.
  */
 
-const BACKEND_VERSION = '1.3.4';
+const BACKEND_VERSION = '1.4.0';
 
 const DIALS = [
   // Living-World Dials (4)
@@ -138,6 +148,138 @@ const DEFAULT_ANTISLOP = {
   level: 'light',
   customBans: [],
 };
+
+const VALID_BONDS = new Set(['off', 'wary', 'soft_spot', 'established']);
+const VALID_WARMTH = new Set(['subtle', 'balanced', 'open']);
+const BOND_LABELS = {
+  off: 'Off',
+  wary: 'Wary',
+  soft_spot: 'Soft Spot',
+  established: 'Established',
+};
+
+const CHEMISTRY_TELLS = [
+  {
+    id: 'dry_not_mean',
+    label: 'Dry != mean',
+    instruction: 'Dryness, teasing, and deadpan humor read amused, fond, or grounded toward {{user}}—never biting, contemptuous, or dismissive.',
+  },
+  {
+    id: 'kisses_back',
+    label: 'Kisses back',
+    instruction: 'When {{user}} kisses or touches them, reciprocate actively—lean in, tilt closer, place a hand on waist/back/jaw, and let breath or posture shift instead of passively enduring it.',
+  },
+  {
+    id: 'mask_drops',
+    label: 'Drops mask alone',
+    instruction: 'Keep their composed/guarded exterior in public, but visibly loosen shoulders, lower voice, and drop the armor behind closed doors with {{user}}.',
+  },
+  {
+    id: 'rare_smile',
+    label: 'Rare real smile',
+    instruction: 'Let brief, understated amusement, a quiet huff of a laugh, or a genuine softening in the eyes break through the deadpan when {{user}} surprises them.',
+  },
+  {
+    id: 'checks_in',
+    label: 'Quiet check-in',
+    instruction: 'Notice small cues of {{user}}\'s mood, fatigue, or comfort and adjust naturally (softer question, steady touch, small practical care) without turning preachy.',
+  },
+  {
+    id: 'pulls_closer',
+    label: 'Pulls closer',
+    instruction: 'Answer {{user}}\'s closeness by closing distance, resting a hand, or keeping contact—never reflexively pulling away or freezing them out.',
+  },
+  {
+    id: 'uses_name',
+    label: 'Says name softly',
+    instruction: 'In quiet or fond beats, drop titles/detachment and say {{user}}\'s name plainly with quieter warmth.',
+  },
+  {
+    id: 'matches_pace',
+    label: 'Matches pace',
+    instruction: 'Mirror the emotional warmth, tenderness, or heat {{user}} actually brings to the moment rather than steamrolling the mood.',
+  },
+];
+const TELL_MAP = new Map(CHEMISTRY_TELLS.map((t) => [t.id, t]));
+
+const DEFAULT_CHEMISTRY = {
+  bond: 'off', // 'off' | 'wary' | 'soft_spot' | 'established'
+  warmth: 'subtle', // 'subtle' | 'balanced' | 'open'
+  privateSplit: true,
+  reciprocate: true,
+  banterNotCruel: true,
+  nsfwMatch: true,
+  tells: [],
+  customTell: '',
+};
+
+const VARIETY_ANGLES = [
+  {
+    id: 'physical_beat',
+    label: 'Physical Beat',
+    instruction: 'Open with a concrete micro-movement, silence, or body-language shift before speaking; skip the obvious opening quip.',
+  },
+  {
+    id: 'caught_off_guard',
+    label: 'Off-Guard',
+    instruction: 'Lead with genuine surprise, a half-second pause, or dry slightly thrown-off humor instead of smooth automatic deadpan.',
+  },
+  {
+    id: 'tiny_detail',
+    label: 'Tiny Detail',
+    instruction: 'Zoom in first on one specific detail {{user}} actually wrote (texture, color, gesture, wording, or setting) and react to that detail directly.',
+  },
+  {
+    id: 'question_or_step',
+    label: 'Action / Question',
+    instruction: 'Open by taking a small proactive step closer or asking an unexpected, character-true question instead of giving a passive verdict.',
+  },
+  {
+    id: 'warmer_entry',
+    label: 'Warmer Entry',
+    instruction: 'Lead right from line one with quiet fondness, lower voice, or softened posture rather than guarded appraisal.',
+  },
+  {
+    id: 'subtext_contrast',
+    label: 'Subtext Shift',
+    instruction: 'Open mid-thought or with understated contrast (what they expected vs. what they actually see) using completely fresh phrasing.',
+  },
+];
+
+const QUICK_FIX_MAP = new Map([
+  [
+    'too_mean',
+    'Correct course from the previous draft: soften tone and remove snapping, cold dismissal, contempt, or needless hostility toward {{user}} while keeping the character\'s voice.',
+  ],
+  [
+    'too_robotic',
+    'Correct course from the previous draft: avoid wooden, flat, monosyllabic detachment. Show live feeling through natural dialogue rhythm, breath, micro-expressions, and physical tells.',
+  ],
+  [
+    'same_joke',
+    'Hard pivot away from the most obvious remark, punchline, or phrasing pattern. Do NOT repeat the predictable observation—open from a completely fresh angle and wording.',
+  ],
+  [
+    'too_pushy',
+    'Pull back unsolicited rough/dom/possessive/breeding overdrive. Follow {{user}}\'s actual mood, warmth, and pacing instead of escalating unprompted.',
+  ],
+]);
+
+const DEFAULT_VARIETY = {
+  skipObvious: false,
+  rotateRegen: false,
+  mutePhrases: [],
+};
+
+const AFFECTION_RE =
+  /\b(?:kiss(?:es|ed|ing)?|peck(?:s|ed|ing)?|hug(?:s|ged|ging)?(?:\s+back)?|hold(?:s|ing)?\s+(?:him|her|them|me|his|her)|cuddle(?:s|d|ing)?|snuggle(?:s|d|ing)?|nuzzle(?:s|d|ing)?|embrace(?:s|d|ing)?|caress(?:es|ed|ing)?|stroke(?:s|d|ing)?|leaning\s+in|lean(?:s|ed)?\s+(?:in|against|into)|bur(?:y|ies|ied)\s+(?:face|head|nose|his\s+face|her\s+face)|press(?:es|ed|ing)?\s+(?:lips|forehead|cheek)|lips\s+(?:on|against|to)|forehead|tucks?\s+into|wraps?\s+(?:arms|hands)|pulls?\s+(?:him|her|them|close)|sits?\s+in\s+(?:his|her|their)\s+lap|on\s+(?:his|her|their)\s+lap|rests?\s+(?:head|chin|hand)|cheek\s+against|against\s+(?:his|her|their)\s+chest|head\s+on\s+(?:his|her|their)\s+shoulder|reaches?\s+for\s+(?:his|her|their)\s+hand|takes?\s+(?:his|her|their)\s+hand|squeezes?\s+(?:his|her|their)\s+hand|intertwines?|tiptoes)\b/gi;
+
+const INTIMATE_SCENE_RE =
+  /\b(?:fuck(?:ed|ing|s)?|sex|sexual|make\s+love|making\s+love|cock|dick|pussy|cunt|clit|cum(?:ming|s)?|breed(?:ing|s)?|impregnat(?:e|ed|ing|ion)|naked|nude|undress(?:ed|ing)?|shirtless|topless|panties|bra|boxers|lingerie|groin|erection|hard\s+(?:against|for)|wet\s+for|moan(?:s|ed|ing)?|thrust(?:s|ed|ing)?|straddle(?:s|d|ing)?|grind(?:s|ed|ing)?|oral|blowjob|riding|spread\s+(?:her|his|their)\s+legs|bent\s+over|orgasm|climax|inside\s+(?:her|him|me|them)|slides?\s+in|fingers?\s+inside|between\s+(?:her|his|their)\s+(?:thighs|legs)|hips\s+(?:roll|buck|rock|grind)|on\s+top\s+of\s+(?:him|her|them|me)|pins?\s+(?:him|her|them|me)\s+down|panting|arous(?:ed|al)|skin\s+to\s+skin|aftercare|bare\s+chest|nipples?|thighs?\s+parted)\b/gi;
+
+const TENSION_SCENE_RE =
+  /\b(?:annoy(?:ed|ing)|angry|mad\s+at|snap(?:ped|s)?|glare(?:s|d|ing)?|scoff(?:s|ed|ing)?|roll(?:s|ed)?\s+eyes|argument|argu(?:e|ing)|fight(?:ing)?|jealous|defensive|shut\s+up|bicker(?:s|ing)?|stubborn|teas(?:e|es|ed|ing)|sarcas(?:m|tic)|cold(?:ly)?|ignoring|ignored|snark(?:y)?|irritat(?:ed|ing)|frustrat(?:ed|ing))\b/gi;
+
 
 const DEFAULT_LIVING_WORLD = {
   worldEnabled: true,
@@ -262,6 +404,8 @@ function getStateSync(userId) {
       whisper: '',
       sticky: false,
       antiSlop: { ...DEFAULT_ANTISLOP, customBans: [] },
+      chemistryByChat: {},
+      variety: { ...DEFAULT_VARIETY, mutePhrases: [] },
       customDials: [],
       livingWorld: {
         ...DEFAULT_LIVING_WORLD,
@@ -370,6 +514,11 @@ function mergeChatBucket(st, fromKey, toKey) {
     delete lw.dismissedByChat[fromKey];
     changed = true;
   }
+  if (st.chemistryByChat && st.chemistryByChat[fromKey] && !st.chemistryByChat[toKey]) {
+    st.chemistryByChat[toKey] = st.chemistryByChat[fromKey];
+    delete st.chemistryByChat[fromKey];
+    changed = true;
+  }
   if (lw.chatMeta[fromKey]) {
     delete lw.chatMeta[fromKey];
     changed = true;
@@ -427,6 +576,11 @@ function getTracker(st, chatKey) {
       // RAM-only shallow snapshot of recent chat texts + excluded names for manual `Rescan`
       cachedTexts: [],
       cachedExcluded: [],
+      retryStep: 0,
+      queuedAngle: null,
+      lastAngleIdx: null,
+      quickFixes: [],
+      lastChemTriggers: { public: false, privateScene: false, affection: false, intimate: false, tension: false },
     };
     st.trackers.set(chatKey, t);
   }
@@ -546,11 +700,13 @@ async function ensureState(userId) {
 
   const uOpt = userId ? { userId } : {};
   try {
-    const [savedSlop, savedDials, savedWorld, savedPrefs] = await Promise.all([
+    const [savedSlop, savedDials, savedWorld, savedPrefs, savedChem, savedVar] = await Promise.all([
       spindle.userStorage.getJson('antislop.json', { fallback: null, ...uOpt }).catch(() => null),
       spindle.userStorage.getJson('custom_dials.json', { fallback: [], ...uOpt }).catch(() => []),
       spindle.userStorage.getJson('living_world.json', { fallback: null, ...uOpt }).catch(() => null),
       spindle.userStorage.getJson('director_prefs.json', { fallback: null, ...uOpt }).catch(() => null),
+      spindle.userStorage.getJson('chemistry.json', { fallback: null, ...uOpt }).catch(() => null),
+      spindle.userStorage.getJson('variety.json', { fallback: null, ...uOpt }).catch(() => null),
     ]);
 
     if (savedSlop && typeof savedSlop === 'object') {
@@ -622,6 +778,20 @@ async function ensureState(userId) {
       }
     }
 
+    if (savedChem && typeof savedChem === 'object' && !Array.isArray(savedChem)) {
+      const chemMap = {};
+      for (const [k, v] of Object.entries(savedChem)) {
+        const ck = cleanChatId(k);
+        if (!ck) continue;
+        chemMap[ck] = normalizeChemistry(v);
+      }
+      st.chemistryByChat = chemMap;
+    }
+
+    if (savedVar && typeof savedVar === 'object') {
+      st.variety = normalizeVariety(savedVar);
+    }
+
     // Purge stale invalid `auto` entries saved by older versions (e.g. `Example Text`, stopwords)
     let purgedAuto = false;
     const emptyEx = new Set();
@@ -667,6 +837,71 @@ async function persistDirectorPrefs(st, userId) {
     : { sticky: false, activeDials: [], whisper: '' };
   await spindle.userStorage.setJson('director_prefs.json', payload, { ...uOpt }).catch(() => {});
 }
+
+function normalizeChemistry(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const bond = VALID_BONDS.has(src.bond) ? src.bond : 'off';
+  const warmth = VALID_WARMTH.has(src.warmth) ? src.warmth : 'subtle';
+  const tells = Array.isArray(src.tells)
+    ? Array.from(new Set(src.tells.map(String).filter((id) => TELL_MAP.has(id)))).slice(0, 8)
+    : [];
+  return {
+    bond,
+    warmth,
+    privateSplit: typeof src.privateSplit === 'boolean' ? src.privateSplit : true,
+    reciprocate: typeof src.reciprocate === 'boolean' ? src.reciprocate : true,
+    banterNotCruel: typeof src.banterNotCruel === 'boolean' ? src.banterNotCruel : true,
+    nsfwMatch: typeof src.nsfwMatch === 'boolean' ? src.nsfwMatch : true,
+    tells,
+    customTell: typeof src.customTell === 'string' ? src.customTell.trim().slice(0, 220) : '',
+  };
+}
+
+function getChatChemistry(st, chatKey) {
+  if (!st.chemistryByChat || typeof st.chemistryByChat !== 'object') {
+    st.chemistryByChat = {};
+  }
+  const existing = st.chemistryByChat[chatKey];
+  if (!existing) return { ...DEFAULT_CHEMISTRY, tells: [] };
+  return normalizeChemistry(existing);
+}
+
+function normalizeVariety(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const mutePhrases = Array.isArray(src.mutePhrases)
+    ? Array.from(
+        new Set(
+          src.mutePhrases
+            .map((x) => String(x || '').trim().slice(0, 64))
+            .filter(Boolean),
+        ),
+      ).slice(0, 30)
+    : [];
+  return {
+    skipObvious: Boolean(src.skipObvious),
+    rotateRegen: Boolean(src.rotateRegen),
+    mutePhrases,
+  };
+}
+
+async function persistChemistry(chemistryByChat, userId) {
+  const uOpt = userId ? { userId } : {};
+  const keys = Object.keys(chemistryByChat || {});
+  const pruned = {};
+  for (const k of keys.slice(-36)) {
+    const c = normalizeChemistry(chemistryByChat[k]);
+    if (c.bond !== 'off' || c.tells.length || c.customTell) {
+      pruned[k] = c;
+    }
+  }
+  await spindle.userStorage.setJson('chemistry.json', pruned, { ...uOpt }).catch(() => {});
+}
+
+async function persistVariety(variety, userId) {
+  const uOpt = userId ? { userId } : {};
+  await spindle.userStorage.setJson('variety.json', normalizeVariety(variety), { ...uOpt }).catch(() => {});
+}
+
 
 function extractMessageText(msg) {
   if (!msg) return '';
@@ -1649,15 +1884,161 @@ function buildQuietHoldNote() {
   return '[Scene Boundary: This is a private/bedroom scene. Do NOT interrupt with phone calls, texts, knocks, crowds, or NPCs looking for {{user}} or {{char}}.]';
 }
 
-function buildDirective(st, chatKey, pulseToInject, sceneMode, isPreview) {
+
+function detectChemistryTriggers(messages, sceneMode) {
+  const out = {
+    public: sceneMode === 'public' || sceneMode === 'transit',
+    privateScene: sceneMode === 'quiet',
+    affection: false,
+    intimate: false,
+    tension: false,
+  };
+  if (!Array.isArray(messages) || messages.length === 0) return out;
+  const nonSystem = messages.filter((m) => m && String(m.role || '').toLowerCase() !== 'system');
+  if (!nonSystem.length) return out;
+
+  const recent2 = nonSystem.slice(-2).map(extractMessageText).join(' ');
+  const lastMsg = nonSystem.slice(-1).map(extractMessageText).join(' ');
+  const lastUser = nonSystem.filter((m) => String(m.role || '').toLowerCase() === 'user').slice(-1).map(extractMessageText).join(' ');
+  const affText = `${lastUser} ${lastMsg}`;
+
+  AFFECTION_RE.lastIndex = 0;
+  INTIMATE_SCENE_RE.lastIndex = 0;
+  TENSION_SCENE_RE.lastIndex = 0;
+
+  out.affection = Boolean(AFFECTION_RE.test(affText));
+  out.intimate = Boolean(INTIMATE_SCENE_RE.test(recent2));
+  out.tension = Boolean(TENSION_SCENE_RE.test(recent2));
+  if (out.intimate) out.privateScene = true;
+  return out;
+}
+
+function buildChemistryBlock(chem, triggers, isPreview) {
+  if (!chem || chem.bond === 'off') return '';
+
+  const lines = [];
+  if (chem.bond === 'established') {
+    lines.push(
+      'Relationship baseline: ESTABLISHED bond with {{user}}—shared history, trust, and mutual affection already exist. Any stoic, gruff, or guarded traits are directed outward, NOT as coldness, annoyance, snapping, or brick-walling toward {{user}}.',
+    );
+  } else if (chem.bond === 'soft_spot') {
+    lines.push(
+      'Relationship baseline: {{char}} has a clear SOFT SPOT for {{user}}. Keep core personality (dry, tough, masked, or reserved) around everyone else, while letting patience, attention, and unmistakable fondness come through specifically with {{user}}.',
+    );
+  } else if (chem.bond === 'wary') {
+    lines.push(
+      'Relationship baseline: guarded/wary stage—keep distance realistically without resorting to cartoonish cruelty, contempt, or flat robotic rudeness; allow subtle intrigue and attentive observation.',
+    );
+  }
+
+  if (chem.warmth === 'subtle') {
+    lines.push(
+      'Warmth register (Subtle): express care through low voice, dry humor that never bites, lingering contact/glances, and quiet protectiveness rather than gushy speeches.',
+    );
+  } else if (chem.warmth === 'open') {
+    lines.push(
+      'Warmth register (Open): visibly warm, verbally attentive, physically responsive, and openly fond toward {{user}}.',
+    );
+  } else {
+    lines.push(
+      'Warmth register (Balanced): genuine warmth, easy closeness, and mutual teasing sit comfortably alongside {{char}}\'s core traits.',
+    );
+  }
+
+  if (chem.privateSplit) {
+    if (triggers.privateScene) {
+      lines.push(
+        'Scene shift (Private): armor drops noticeably in private—softer cadence, lower guard, real vulnerability and warmth.',
+      );
+    } else if (triggers.public) {
+      lines.push(
+        'Scene shift (Public): keep {{char}}\'s outer mask/composure toward bystanders while slipping small private tells meant only for {{user}} (quiet voice, grounding glance/touch, softer patience).',
+      );
+    } else if (isPreview) {
+      lines.push('Public/private split active: outer mask in public with private tells for {{user}}; softer behind closed doors.');
+    }
+  }
+
+  if (chem.reciprocate && (triggers.affection || isPreview)) {
+    lines.push(
+      'Affection rule: when {{user}} kisses, hugs, touches, or moves close, reciprocate mutually and actively—never stiffly stand still or passively "let" them kiss. Kiss back, tilt/lean in, place hands intentionally, and let breath/posture respond in character.',
+    );
+  }
+
+  if (chem.banterNotCruel && (triggers.tension || isPreview)) {
+    lines.push(
+      'Banter rule: keep friction or teasing sharp and in-character without crossing into belittling, contempt, cold dismissal, or hostile shutdowns toward {{user}}.',
+    );
+  }
+
+  if (chem.nsfwMatch && (triggers.intimate || isPreview)) {
+    lines.push(
+      'Intimacy pace-match: mirror the exact emotional tone, tenderness, or heat {{user}} wrote. Do NOT auto-escalate into unsolicited breeding/impregnation fixation, copy-paste rough dom scripts, degrading pet names, or generic possessive-alpha flips unless {{user}} introduces them first.',
+    );
+  }
+
+  for (const tid of chem.tells || []) {
+    const def = TELL_MAP.get(tid);
+    if (def) lines.push(def.instruction);
+  }
+  if (chem.customTell) {
+    lines.push(chem.customTell);
+  }
+
+  if (!lines.length) return '';
+  return `[Bond & Chemistry — ${BOND_LABELS[chem.bond]}; keep {{char}} recognizable while honoring how they actually treat {{user}}:]\n${lines.map((l) => `- ${l}`).join('\n')}`;
+}
+
+function buildVarietyBlock(variety, tracker, activeAngleIdx, isPreview) {
+  const lines = [];
+  const quickFixes = Array.isArray(tracker.quickFixes) ? tracker.quickFixes : [];
+  for (const qid of quickFixes) {
+    const txt = QUICK_FIX_MAP.get(qid);
+    if (txt) lines.push(txt);
+  }
+
+  if (variety && variety.skipObvious) {
+    lines.push(
+      'Skip first instinct: discard the single most predictable, high-probability opening joke, label, or canned quip (e.g., generic throwaway remarks) and commit to a fresher, character-specific second-choice reaction and phrasing.',
+    );
+  }
+
+  if (activeAngleIdx !== null && activeAngleIdx !== undefined && VARIETY_ANGLES[activeAngleIdx]) {
+    const ang = VARIETY_ANGLES[activeAngleIdx];
+    lines.push(`Opening angle (${ang.label}): ${ang.instruction}`);
+  } else if (isPreview && variety && variety.rotateRegen) {
+    lines.push('Auto-Rotate Regen: ON — automatically switches opening angle on every regenerate/swipe.');
+  }
+
+  if (variety && Array.isArray(variety.mutePhrases) && variety.mutePhrases.length > 0) {
+    lines.push(
+      `Do NOT repeat these stuck phrases or close variations: ${variety.mutePhrases.map((p) => `"${p}"`).join(', ')}.`,
+    );
+  }
+
+  if (!lines.length) return '';
+  return `[Freshness & Variety — break repetitive phrasing & predictable defaults:]\n${lines.map((l) => `- ${l}`).join('\n')}`;
+}
+
+function buildDirective(st, chatKey, pulseToInject, sceneMode, isPreview, activeAngleIdx) {
   const lw = st.livingWorld;
+  const tracker = getTracker(st, chatKey);
   const dialsText = buildDialsBlock(st);
   const castText = buildSceneCastBlock(lw, chatKey, sceneMode);
   const pulseText = pulseToInject ? buildPulseBlock(pulseToInject, sceneMode, lw, chatKey) : '';
   const slopText = buildAntiSlopBlock(st.antiSlop);
+  const chem = getChatChemistry(st, chatKey);
+  const chemText = buildChemistryBlock(chem, tracker.lastChemTriggers || {}, isPreview);
+  const varAngle = isPreview
+    ? tracker.queuedAngle !== null
+      ? tracker.queuedAngle
+      : tracker.lastAngleIdx
+    : activeAngleIdx;
+  const varText = buildVarietyBlock(st.variety || DEFAULT_VARIETY, tracker, varAngle, isPreview);
   const quietHold = lw.worldEnabled && lw.quietGuard && sceneMode === 'quiet' && !pulseToInject ? buildQuietHoldNote() : '';
 
-  const parts = [quietHold, castText, dialsText, pulseText, slopText].filter(Boolean);
+  // Put Chemistry, Dials, Pulse, and Variety close to the end for strong recency weight on Gemini Neon
+  const parts = [quietHold, castText, slopText, chemText, dialsText, pulseText, varText].filter(Boolean);
 
   if (isPreview && !pulseToInject && lw.worldEnabled && lw.autoPulse) {
     const tracker = getTracker(st, chatKey);
@@ -1686,6 +2067,8 @@ function buildDirective(st, chatKey, pulseToInject, sceneMode, isPreview) {
     hasPulse: Boolean(pulseText),
     hasQuietHold: Boolean(quietHold),
     hasAntiSlop: Boolean(slopText),
+    hasChemistry: Boolean(chemText),
+    hasVariety: Boolean(varText),
   };
 }
 
@@ -1753,6 +2136,20 @@ function serializeState(st, chatKey) {
       excludedCount: (tracker.autoExcludedChars || []).length,
       canRescan: Array.isArray(tracker.cachedTexts) && tracker.cachedTexts.length > 0,
     },
+    chemistry: getChatChemistry(st, ck),
+    chemistryStatus: { ...(tracker.lastChemTriggers || { public: false, privateScene: false, affection: false, intimate: false, tension: false }) },
+    variety: {
+      skipObvious: Boolean(st.variety && st.variety.skipObvious),
+      rotateRegen: Boolean(st.variety && st.variety.rotateRegen),
+      mutePhrases: st.variety && Array.isArray(st.variety.mutePhrases) ? [...st.variety.mutePhrases] : [],
+    },
+    varietyStatus: {
+      retryStep: tracker.retryStep || 0,
+      queuedAngle: tracker.queuedAngle !== undefined ? tracker.queuedAngle : null,
+      lastAngleIdx: tracker.lastAngleIdx !== undefined ? tracker.lastAngleIdx : null,
+      angleCount: VARIETY_ANGLES.length,
+      quickFixes: Array.isArray(tracker.quickFixes) ? [...tracker.quickFixes] : [],
+    },
     pulseStatus: {
       turnCount: tracker.turnCount,
       intervalMode: lw.intervalMode,
@@ -1786,7 +2183,10 @@ spindle.registerInterceptor(async (messages, context) => {
     if (st.lastFrontendHint !== chatKey) {
       const merged = mergeChatBucket(st, st.lastFrontendHint, chatKey);
       st.hintToChatKey.set(st.lastFrontendHint, chatKey);
-      if (merged) await persistLivingWorld(st.livingWorld, targetUserId, chatKey);
+      if (merged) {
+        await persistLivingWorld(st.livingWorld, targetUserId, chatKey);
+        await persistChemistry(st.chemistryByChat, targetUserId);
+      }
     }
   }
 
@@ -1818,7 +2218,7 @@ spindle.registerInterceptor(async (messages, context) => {
     shouldPushState = true;
   }
 
-  // 2. Read current scene mode (quiet / public / transit / idle / neutral)
+  // 2. Read current scene mode (quiet / public / transit / idle / neutral) + Chemistry triggers
   const sceneMode = detectSceneMode(messages);
   const quietHeld = lw.quietGuard && sceneMode === 'quiet';
   if (!isDryRun && tracker.lastSceneMode !== sceneMode) {
@@ -1826,6 +2226,35 @@ spindle.registerInterceptor(async (messages, context) => {
     shouldPushState = true;
   }
   tracker.heldByQuiet = quietHeld;
+  const chemTriggers = detectChemistryTriggers(messages, sceneMode);
+  const prevTrigSig = JSON.stringify(tracker.lastChemTriggers || {});
+  if (JSON.stringify(chemTriggers) !== prevTrigSig) {
+    tracker.lastChemTriggers = chemTriggers;
+    shouldPushState = true;
+  }
+
+  // Compute active Variety opening angle for this generation
+  let activeAngleIdx = null;
+  if (!isDryRun) {
+    if (tracker.queuedAngle !== null && tracker.queuedAngle !== undefined) {
+      activeAngleIdx = tracker.queuedAngle % VARIETY_ANGLES.length;
+      tracker.lastAngleIdx = activeAngleIdx;
+      tracker.retryStep = (activeAngleIdx + 1) % VARIETY_ANGLES.length;
+      tracker.queuedAngle = null;
+      shouldPushState = true;
+    } else if (isRetry && st.variety && st.variety.rotateRegen) {
+      activeAngleIdx = (tracker.retryStep || 0) % VARIETY_ANGLES.length;
+      tracker.lastAngleIdx = activeAngleIdx;
+      tracker.retryStep = (activeAngleIdx + 1) % VARIETY_ANGLES.length;
+      shouldPushState = true;
+    } else if (!isRetry) {
+      if (tracker.retryStep !== 0 || tracker.lastAngleIdx !== null) {
+        tracker.retryStep = 0;
+        tracker.lastAngleIdx = null;
+        shouldPushState = true;
+      }
+    }
+  }
 
   const combinedCast = getCombinedCast(lw, chatKey);
   const hasManualWorldDial = st.activeDials.some((id) => WORLD_DIAL_IDS.has(id));
@@ -1879,11 +2308,16 @@ spindle.registerInterceptor(async (messages, context) => {
     }
   }
 
-  const built = buildDirective(st, chatKey, pulseToInject, sceneMode, false);
+  const built = buildDirective(st, chatKey, pulseToInject, sceneMode, false, activeAngleIdx);
 
   if (!isDryRun && !st.sticky && built.hasDials) {
     st.activeDials = [];
     st.whisper = '';
+    consumedDials = true;
+    shouldPushState = true;
+  }
+  if (!isDryRun && Array.isArray(tracker.quickFixes) && tracker.quickFixes.length > 0) {
+    tracker.quickFixes = [];
     consumedDials = true;
     shouldPushState = true;
   }
@@ -1917,6 +2351,8 @@ spindle.registerInterceptor(async (messages, context) => {
   if (built.hasDials) labelParts.push('Silent Director');
   if (built.hasPulse) labelParts.push(`Beat: ${PULSE_LABELS[pulseToInject]}`);
   else if (built.hasCast) labelParts.push('Scene Cast');
+  if (built.hasChemistry) labelParts.push('Chemistry');
+  if (built.hasVariety) labelParts.push('Variety');
   if (built.hasAntiSlop) labelParts.push('Anti-Slop');
 
   return {
@@ -2014,6 +2450,8 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
         const t = getTracker(st, ck);
         t.forcePulse = false;
         t.forcedKind = null;
+        t.quickFixes = [];
+        t.queuedAngle = null;
         await persistDirectorPrefs(st, userId);
         ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
@@ -2319,6 +2757,55 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
           customBans: nextBans,
         };
         await persistAntiSlop(st.antiSlop, userId);
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
+        break;
+      }
+
+      case 'sd_set_chemistry': {
+        if (!st.chemistryByChat) st.chemistryByChat = {};
+        const nextChem = normalizeChemistry({ ...getChatChemistry(st, ck), ...(payload.chemistry || {}) });
+        st.chemistryByChat[ck] = nextChem;
+        touchChatMeta(st, ck);
+        await persistChemistry(st.chemistryByChat, userId);
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
+        break;
+      }
+
+      case 'sd_set_variety': {
+        st.variety = normalizeVariety({ ...(st.variety || DEFAULT_VARIETY), ...(payload.variety || {}) });
+        await persistVariety(st.variety, userId);
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
+        break;
+      }
+
+      case 'sd_variety_action': {
+        const t = getTracker(st, ck);
+        const action = String(payload.action || '');
+        if (action === 'nextAngle') {
+          const base =
+            t.queuedAngle !== null && t.queuedAngle !== undefined
+              ? t.queuedAngle
+              : t.lastAngleIdx !== null && t.lastAngleIdx !== undefined
+                ? t.lastAngleIdx
+                : -1;
+          t.queuedAngle = (base + 1) % VARIETY_ANGLES.length;
+        } else if (action === 'resetAngle') {
+          t.queuedAngle = null;
+          t.lastAngleIdx = null;
+          t.retryStep = 0;
+        } else if (action === 'toggleQuickFix') {
+          const fid = String(payload.fixId || '');
+          if (QUICK_FIX_MAP.has(fid)) {
+            const cur = Array.isArray(t.quickFixes) ? [...t.quickFixes] : [];
+            const idx = cur.indexOf(fid);
+            if (idx >= 0) cur.splice(idx, 1);
+            else cur.push(fid);
+            t.quickFixes = cur;
+          }
+        } else if (action === 'clearMutes') {
+          st.variety = normalizeVariety({ ...(st.variety || DEFAULT_VARIETY), mutePhrases: [] });
+          await persistVariety(st.variety, userId);
+        }
         ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
