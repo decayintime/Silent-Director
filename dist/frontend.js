@@ -1,5 +1,14 @@
 /**
- * Silent Director v1.3.4 — Lumiverse Spindle Frontend (dist/frontend.js)
+ * Silent Director v1.4.0 — Lumiverse Spindle Frontend (dist/frontend.js)
+ *
+ * Release v1.4.0 (AMOLED v1.3.4 Base + 04 Chemistry + 05 Variety + Floating Button):
+ * - Adds `04 CHEMISTRY` (right): per-chat bond stage, warmth register, scene-reactive triggers,
+ *   8 behavioral soft-tell chips, and 1-line custom tell.
+ * - Adds `05 VARIETY` (left): Skip First Instinct, Auto-Rotate Regen (6 angles + manual Next Angle),
+ *   1-turn Quick-Fix chips (`Too Mean`, `Too Robotic`, `Same Joke`, `Too Pushy`), and temp Mute Phrase box.
+ * - Adds Launcher choice (`Top Bar` | `Floating` | `Both`): draggable 40px AMOLED floating glass button,
+ *   chat-only gated, viewport-clamped, persisted in `localStorage`.
+ * - Keeps 100% of v1.3.4/v1.2.8 static click handling & lightweight `blur(12px)` (no theme switcher/touch hacks).
  *
  * Release v1.3.4 (Semi-Transparent AMOLED Recolor on v1.3.3/v1.2.8 Base):
  * - Recolors the static CSS directly to semi-transparent pitch-black AMOLED glass with crisp
@@ -27,7 +36,7 @@
  * - Cleans up unused CSS/dead UI branches while keeping every feature intact.
  */
 
-const EXPECTED_BACKEND = '1.3.4';
+const EXPECTED_BACKEND = '1.4.0';
 
 const TOPBAR_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
@@ -92,6 +101,65 @@ const QUICK_BAN_SUGGESTIONS = [
   'breath hitched',
   'chuckles darkly',
 ];
+
+const CHEMISTRY_TELLS = [
+  { id: 'dry_not_mean', label: 'Dry != mean' },
+  { id: 'kisses_back', label: 'Kisses back' },
+  { id: 'mask_drops', label: 'Drops mask alone' },
+  { id: 'rare_smile', label: 'Rare real smile' },
+  { id: 'checks_in', label: 'Quiet check-in' },
+  { id: 'pulls_closer', label: 'Pulls closer' },
+  { id: 'uses_name', label: 'Says name softly' },
+  { id: 'matches_pace', label: 'Matches pace' },
+];
+
+const VARIETY_ANGLES = [
+  { id: 'physical_beat', label: 'Physical Beat' },
+  { id: 'caught_off_guard', label: 'Off-Guard' },
+  { id: 'tiny_detail', label: 'Tiny Detail' },
+  { id: 'question_or_step', label: 'Action / Question' },
+  { id: 'warmer_entry', label: 'Warmer Entry' },
+  { id: 'subtext_contrast', label: 'Subtext Shift' },
+];
+
+const QUICK_FIXES = [
+  { id: 'too_mean', label: 'Too Mean' },
+  { id: 'too_robotic', label: 'Too Robotic' },
+  { id: 'same_joke', label: 'Same Joke' },
+  { id: 'too_pushy', label: 'Too Pushy' },
+];
+
+const BOND_LABELS = {
+  off: 'Off',
+  wary: 'Wary',
+  soft_spot: 'Soft Spot',
+  established: 'Established',
+};
+
+const DEFAULT_CHEMISTRY = {
+  bond: 'off',
+  warmth: 'subtle',
+  privateSplit: true,
+  reciprocate: true,
+  banterNotCruel: true,
+  nsfwMatch: true,
+  tells: [],
+  customTell: '',
+};
+
+const DEFAULT_VARIETY = {
+  skipObvious: false,
+  rotateRegen: false,
+  mutePhrases: [],
+};
+
+const DEFAULT_VARIETY_STATUS = {
+  retryStep: 0,
+  queuedAngle: null,
+  lastAngleIdx: null,
+  angleCount: 6,
+  quickFixes: [],
+};
 
 const DEFAULT_LIVING_WORLD = {
   worldEnabled: true,
@@ -1044,6 +1112,107 @@ const STYLE_CSS = `
   flex: none !important;
 }
 #sd_topbar_btn .sd-tb-hidden { display: none !important; }
+
+/* ---------- Optional Draggable Floating Button (AMOLED Glass) ---------- */
+#sd_float_btn {
+  position: fixed !important;
+  z-index: 3620 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 40px !important;
+  height: 40px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  background: rgba(0, 0, 0, 0.72) !important;
+  backdrop-filter: blur(12px) saturate(135%) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(135%) !important;
+  color: rgba(244, 244, 245, 0.94) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.62) !important;
+  cursor: grab !important;
+  touch-action: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-tap-highlight-color: transparent !important;
+}
+#sd_float_btn:active { cursor: grabbing !important; transform: scale(0.94) !important; }
+#sd_float_btn.open {
+  background: rgba(244, 244, 245, 0.92) !important;
+  color: #000000 !important;
+  border-color: #ffffff !important;
+}
+#sd_float_btn .sd-fb-badge {
+  position: absolute !important;
+  top: -2px !important;
+  right: -2px !important;
+  min-width: 15px !important;
+  height: 15px !important;
+  padding: 0 4px !important;
+  border-radius: 999px !important;
+  background: #f4f4f5 !important;
+  color: #000000 !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif !important;
+  font-size: 9px !important;
+  font-weight: 900 !important;
+  line-height: 15px !important;
+  text-align: center !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.7) !important;
+  pointer-events: none !important;
+}
+#sd_float_btn .sd-fb-dot {
+  position: absolute !important;
+  top: 4px !important;
+  right: 4px !important;
+  width: 7px !important;
+  height: 7px !important;
+  border-radius: 50% !important;
+  background: #f4f4f5 !important;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.8) !important;
+  pointer-events: none !important;
+}
+#sd_float_btn .sd-tb-hidden { display: none !important; }
+
+/* ---------- Chemistry & Variety Compact Chips ---------- */
+#sd_overlay .sd-tell-chip {
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 4px 8px !important;
+  border-radius: 999px !important;
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  color: rgba(255, 255, 255, 0.76) !important;
+}
+#sd_overlay .sd-tell-chip.on {
+  background: #f4f4f5 !important;
+  border-color: #f4f4f5 !important;
+  color: #000000 !important;
+}
+#sd_overlay .sd-launcher-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  margin: 8px 0 2px 18px !important;
+  padding: 6px 8px !important;
+  border-radius: 10px !important;
+  background: rgba(255, 255, 255, 0.03) !important;
+  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+}
+#sd_overlay .sd-trig-pill {
+  font-size: 8.5px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.04em !important;
+  text-transform: uppercase !important;
+  padding: 2px 6px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.10) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  color: #f4f4f5 !important;
+}
 #sd_overlay .sd-hidden { display: none !important; }
 `;
 
@@ -1054,6 +1223,7 @@ const esc = (s) =>
 
 const SEC_KEY = 'sd_open_sections_v5';
 const UI_KEY = 'sd_ui_prefs_v1';
+const FLOAT_POS_KEY = 'sd_float_pos_v1';
 
 function getChatHintFromUrl() {
   try {
@@ -1098,6 +1268,10 @@ export function setup(ctx) {
     sticky: false,
     customDials: [],
     antiSlop: { enabled: false, level: 'light', customBans: [] },
+    chemistry: { ...DEFAULT_CHEMISTRY, tells: [] },
+    chemistryStatus: { public: false, privateScene: false, affection: false, intimate: false, tension: false },
+    variety: { ...DEFAULT_VARIETY, mutePhrases: [] },
+    varietyStatus: { ...DEFAULT_VARIETY_STATUS, quickFixes: [] },
     livingWorld: { ...DEFAULT_LIVING_WORLD, cast: [], dismissedNames: [] },
     scanStatus: { ...DEFAULT_SCAN_STATUS },
     pulseStatus: { ...DEFAULT_PULSE_STATUS, dicePct: { ...DEFAULT_PULSE_STATUS.dicePct } },
@@ -1112,23 +1286,33 @@ export function setup(ctx) {
   let showNpcList = false;
   let editingCastId = null;
   let showPreview = false;
+  let launcherMode = 'top'; // 'top' | 'float' | 'both'
+  let floatPos = null;
   let openSections = new Set(['pulse']);
   try {
     const saved = JSON.parse(localStorage.getItem(SEC_KEY) || 'null');
     if (Array.isArray(saved)) {
-      openSections = new Set(saved.filter((x) => x === 'pulse' || x === 'dials' || x === 'antislop'));
+      openSections = new Set(saved.filter((x) => x === 'pulse' || x === 'dials' || x === 'antislop' || x === 'chemistry' || x === 'variety'));
     }
     const uiPrefs = JSON.parse(localStorage.getItem(UI_KEY) || 'null');
     if (uiPrefs && typeof uiPrefs === 'object') {
       showNpcList = Boolean(uiPrefs.showNpcList);
       showPreview = Boolean(uiPrefs.showPreview);
+      if (uiPrefs.launcherMode === 'top' || uiPrefs.launcherMode === 'float' || uiPrefs.launcherMode === 'both') {
+        launcherMode = uiPrefs.launcherMode;
+      }
+    }
+    const savedPos = JSON.parse(localStorage.getItem(FLOAT_POS_KEY) || 'null');
+    if (savedPos && typeof savedPos.x === 'number' && typeof savedPos.y === 'number') {
+      floatPos = { x: savedPos.x, y: savedPos.y };
     }
   } catch {}
   function saveUiPrefs() {
-    try { localStorage.setItem(UI_KEY, JSON.stringify({ showNpcList, showPreview })); } catch {}
+    try { localStorage.setItem(UI_KEY, JSON.stringify({ showNpcList, showPreview, launcherMode })); } catch {}
   }
 
   let whisperTimer = null;
+  let chemTellTimer = null;
   let mountRaf = null;
   let mountTimer = null;
   let mountTimer2 = null;
@@ -1205,6 +1389,30 @@ export function setup(ctx) {
       whisper: typeof incoming.whisper === 'string' ? incoming.whisper : state.whisper,
       sticky: typeof incoming.sticky === 'boolean' ? incoming.sticky : state.sticky,
       customDials: Array.isArray(incoming.customDials) ? incoming.customDials : state.customDials,
+      chemistry: incoming.chemistry && typeof incoming.chemistry === 'object'
+        ? {
+            ...DEFAULT_CHEMISTRY,
+            ...incoming.chemistry,
+            tells: Array.isArray(incoming.chemistry.tells) ? incoming.chemistry.tells : [],
+          }
+        : state.chemistry,
+      chemistryStatus: incoming.chemistryStatus && typeof incoming.chemistryStatus === 'object'
+        ? { public: Boolean(incoming.chemistryStatus.public), privateScene: Boolean(incoming.chemistryStatus.privateScene), affection: Boolean(incoming.chemistryStatus.affection), intimate: Boolean(incoming.chemistryStatus.intimate), tension: Boolean(incoming.chemistryStatus.tension) }
+        : state.chemistryStatus,
+      variety: incoming.variety && typeof incoming.variety === 'object'
+        ? {
+            skipObvious: Boolean(incoming.variety.skipObvious),
+            rotateRegen: Boolean(incoming.variety.rotateRegen),
+            mutePhrases: Array.isArray(incoming.variety.mutePhrases) ? incoming.variety.mutePhrases : [],
+          }
+        : state.variety,
+      varietyStatus: incoming.varietyStatus && typeof incoming.varietyStatus === 'object'
+        ? {
+            ...DEFAULT_VARIETY_STATUS,
+            ...incoming.varietyStatus,
+            quickFixes: Array.isArray(incoming.varietyStatus.quickFixes) ? incoming.varietyStatus.quickFixes : [],
+          }
+        : state.varietyStatus,
       antiSlop: incoming.antiSlop && typeof incoming.antiSlop === 'object'
         ? {
             enabled: Boolean(incoming.antiSlop.enabled),
@@ -1337,6 +1545,79 @@ export function setup(ctx) {
     else openSheet();
   });
 
+  // ---------- Optional Draggable Floating Button (Chat ONLY) ----------
+  document.querySelectorAll('#sd_float_btn').forEach((el) => el.remove());
+  const floatBtn = document.createElement('button');
+  floatBtn.id = 'sd_float_btn';
+  floatBtn.type = 'button';
+  floatBtn.title = 'Silent Director (drag to move)';
+  floatBtn.setAttribute('aria-label', 'Silent Director');
+  floatBtn.setAttribute('aria-expanded', 'false');
+  floatBtn.innerHTML =
+    TOPBAR_ICON_SVG +
+    '<span class="sd-fb-badge sd-tb-hidden" id="sd_fb_badge"></span>' +
+    '<span class="sd-fb-dot sd-tb-hidden" id="sd_fb_dot"></span>';
+  const fbBadgeEl = floatBtn.querySelector('#sd_fb_badge');
+  const fbDotEl = floatBtn.querySelector('#sd_fb_dot');
+
+  let floatDrag = null;
+  let floatMoved = false;
+
+  function placeFloatBtn(force) {
+    if (floatDrag && !force) return;
+    const vw = window.visualViewport ? window.visualViewport.width : window.innerWidth;
+    const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    const sz = 40;
+    const rawX = floatPos ? floatPos.x : vw - sz - 12;
+    const rawY = floatPos ? floatPos.y : Math.round(vh * 0.42);
+    const x = Math.max(8, Math.min(vw - sz - 8, Math.round(rawX)));
+    const y = Math.max(8, Math.min(vh - sz - 8, Math.round(rawY)));
+    floatBtn.style.left = `${x}px`;
+    floatBtn.style.top = `${y}px`;
+  }
+
+  floatBtn.addEventListener('pointerdown', (e) => {
+    const r = floatBtn.getBoundingClientRect();
+    floatDrag = { dx: e.clientX - r.left, dy: e.clientY - r.top, x: e.clientX, y: e.clientY };
+    floatMoved = false;
+    try { floatBtn.setPointerCapture(e.pointerId); } catch {}
+  });
+  floatBtn.addEventListener('pointermove', (e) => {
+    if (!floatDrag) return;
+    if (Math.hypot(e.clientX - floatDrag.x, e.clientY - floatDrag.y) > 6) floatMoved = true;
+    if (floatMoved) {
+      floatPos = { x: e.clientX - floatDrag.dx, y: e.clientY - floatDrag.dy };
+      placeFloatBtn(true);
+    }
+  });
+  floatBtn.addEventListener('pointerup', () => {
+    if (floatDrag && floatMoved && floatPos) {
+      try { localStorage.setItem(FLOAT_POS_KEY, JSON.stringify(floatPos)); } catch {}
+      const resetEl = overlay.querySelector('#sd_float_reset_btn');
+      if (resetEl) resetEl.classList.remove('sd-hidden');
+    }
+    floatDrag = null;
+  });
+  floatBtn.addEventListener('pointercancel', () => { floatDrag = null; });
+  floatBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (floatMoved) { floatMoved = false; return; }
+    if (isOpen) closeSheet();
+    else openSheet();
+  });
+
+  function showFloatIfEnabled() {
+    if (launcherMode === 'float' || launcherMode === 'both') {
+      if (floatBtn.parentElement !== document.body) {
+        document.body.appendChild(floatBtn);
+        placeFloatBtn(true);
+      }
+    } else if (floatBtn.isConnected) {
+      floatBtn.remove();
+    }
+  }
+
   let absentSince = 0;
   let lastMountCheckAt = 0;
   const HIDE_GRACE_MS = 1200;
@@ -1361,7 +1642,7 @@ export function setup(ctx) {
     const inputs = document.querySelectorAll('textarea, [contenteditable="true"]');
     for (let i = 0; i < inputs.length; i++) {
       const el = inputs[i];
-      if (el.closest('#sd_overlay') || el.closest('#sd_topbar_btn')) continue;
+      if (el.closest('#sd_overlay') || el.closest('#sd_topbar_btn') || el.closest('#sd_float_btn')) continue;
       if (el.closest('[role="search"]') || el.getAttribute('type') === 'search') continue;
 
       const r = el.getBoundingClientRect();
@@ -1386,7 +1667,7 @@ export function setup(ctx) {
         const cx = Math.round(Math.max(4, Math.min(window.innerWidth - 4, r.left + r.width * 0.5)));
         const cy = Math.round(Math.max(4, Math.min(window.innerHeight - 4, r.top + Math.min(r.height * 0.5, 22))));
         const hit = document.elementFromPoint(cx, cy);
-        if (hit && !hit.closest('#sd_overlay') && !hit.closest('#sd_topbar_btn')) {
+        if (hit && !hit.closest('#sd_overlay') && !hit.closest('#sd_topbar_btn') && !hit.closest('#sd_float_btn')) {
           if (hit !== el && !el.contains(hit) && (!container || !container.contains(hit))) continue;
         }
       }
@@ -1407,6 +1688,7 @@ export function setup(ctx) {
   function hideTopBtn() {
     if (isOpen) closeSheet();
     if (topBtn.isConnected) topBtn.remove();
+    if (floatBtn.isConnected) floatBtn.remove();
     absentSince = 0;
   }
 
@@ -1430,6 +1712,24 @@ export function setup(ctx) {
     lastMountCheckAt = Date.now();
     checkChatRouteSwitch();
 
+    const wantsTop = launcherMode === 'top' || launcherMode === 'both';
+    const wantsFloat = launcherMode === 'float' || launcherMode === 'both';
+
+    if (!wantsTop && topBtn.isConnected) topBtn.remove();
+    if (!wantsFloat && floatBtn.isConnected) floatBtn.remove();
+
+    // Pure Floating mode: gate strictly on active chat composer, never touch top bar!
+    if (!wantsTop) {
+      const composerFloat = hasBottomComposerPresent(false);
+      if (composerFloat || isLikelyGenerating()) {
+        absentSince = 0;
+        showFloatIfEnabled();
+      } else if (floatBtn.isConnected) {
+        noteAbsentOrHide();
+      }
+      return;
+    }
+
     // Fast path: if topBtn is ALREADY cleanly mounted in a visible top-bar header
     // and the chat composer is still present, do zero DOM writes (prevents all regen flicker!)
     if (!force && topBtn.isConnected && !topBtn.classList.contains('sd-fixed-fallback')) {
@@ -1444,6 +1744,7 @@ export function setup(ctx) {
         const composerQuick = hasBottomComposerPresent(false);
         if (composerQuick || isLikelyGenerating()) {
           absentSince = 0;
+          if (wantsFloat && !floatBtn.isConnected) showFloatIfEnabled();
           return;
         }
         noteAbsentOrHide();
@@ -1453,15 +1754,16 @@ export function setup(ctx) {
 
     const composer = hasBottomComposerPresent(false);
     if (!composer) {
-      if (topBtn.isConnected) noteAbsentOrHide();
+      if (topBtn.isConnected || floatBtn.isConnected) noteAbsentOrHide();
       return;
     }
+    if (wantsFloat) showFloatIfEnabled();
 
     const candidates = [];
     const nodes = document.querySelectorAll('button, [role="button"], a');
     for (let i = 0; i < nodes.length; i++) {
       const el = nodes[i];
-      if (el === topBtn || el.closest('#sd_overlay') || el.closest('#sd_topbar_btn')) continue;
+      if (el === topBtn || el === floatBtn || el.closest('#sd_overlay') || el.closest('#sd_topbar_btn') || el.closest('#sd_float_btn')) continue;
       if (composer.container && composer.container.contains(el)) continue;
 
       const r = el.getBoundingClientRect();
@@ -1578,7 +1880,9 @@ export function setup(ctx) {
       if (
         target &&
         (target === topBtn ||
+          target === floatBtn ||
           topBtn.contains(target) ||
+          floatBtn.contains(target) ||
           (target instanceof Element && target.closest('#sd_overlay')))
       ) continue;
       // Ignore rapid streaming text mutations when topBtn is already safely mounted
@@ -1840,6 +2144,157 @@ export function setup(ctx) {
             </div>
           </div>
 
+          <div class="sd-elbow l2r"></div>
+
+          <!-- 04: CHEMISTRY (RIGHT, per-chat) -->
+          <div class="sd-sec side-right" id="sd_sec_chemistry">
+            <i class="sd-node"></i>
+            <button type="button" class="sd-sec-head" data-sec="chemistry">
+              <span class="sd-plus">${PLUS_SVG}</span>
+              <span class="sd-sec-pill sd-hidden" id="sd_chem_pill">SOFT</span>
+              <span class="sd-sec-titles">
+                <span class="sd-sec-title">Chemistry</span>
+                <span class="sd-sec-sub" id="sd_chem_sub">anti-robot · bond · pace-match</span>
+              </span>
+              <span class="sd-num">04</span>
+            </button>
+            <div class="sd-sec-body">
+              <div class="sd-row">
+                <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+                  <span class="sd-label">Bond Stage</span>
+                  <span class="sd-chat-scope">This chat</span>
+                </div>
+                <div class="sd-row-wrap" id="sd_chem_trigs" style="justify-content:flex-end;"></div>
+              </div>
+              <div class="sd-seg">
+                <button type="button" class="sd-seg-btn" data-bond="off">Off</button>
+                <button type="button" class="sd-seg-btn" data-bond="wary">Wary</button>
+                <button type="button" class="sd-seg-btn" data-bond="soft_spot">Soft Spot</button>
+                <button type="button" class="sd-seg-btn" data-bond="established">Established</button>
+              </div>
+
+              <div id="sd_chem_details" style="display:flex;flex-direction:column;gap:8px;">
+                <div class="sd-row">
+                  <span class="sd-label" style="flex:none;">Warmth</span>
+                  <div class="sd-seg" style="max-width:210px;">
+                    <button type="button" class="sd-seg-btn" data-warmth="subtle">Subtle</button>
+                    <button type="button" class="sd-seg-btn" data-warmth="balanced">Balanced</button>
+                    <button type="button" class="sd-seg-btn" data-warmth="open">Open</button>
+                  </div>
+                </div>
+
+                <div class="sd-row">
+                  <div>
+                    <div class="sd-mini-title" style="font-size:11px;">Public / Private Split</div>
+                    <div class="sd-sub">Outer mask around others; softer tells just for {{user}}.</div>
+                  </div>
+                  <button type="button" class="sd-switch" id="sd_chem_split_sw" data-act="toggleChemSplit" aria-label="Toggle Public Private Split"></button>
+                </div>
+
+                <div class="sd-row">
+                  <div>
+                    <div class="sd-mini-title" style="font-size:11px;">Kiss & Touch Reciprocate</div>
+                    <div class="sd-sub">Kisses/holds back actively instead of stiff "letting" you.</div>
+                  </div>
+                  <button type="button" class="sd-switch" id="sd_chem_recip_sw" data-act="toggleChemRecip" aria-label="Toggle Affection Reciprocation"></button>
+                </div>
+
+                <div class="sd-row">
+                  <div>
+                    <div class="sd-mini-title" style="font-size:11px;">Banter != Cruel</div>
+                    <div class="sd-sub">Dry friction stays witty, never mean or dismissive.</div>
+                  </div>
+                  <button type="button" class="sd-switch" id="sd_chem_banter_sw" data-act="toggleChemBanter" aria-label="Toggle Banter Not Cruel"></button>
+                </div>
+
+                <div class="sd-row">
+                  <div>
+                    <div class="sd-mini-title" style="font-size:11px;">Pace-Match Intimacy</div>
+                    <div class="sd-sub">Blocks unsolicited breeding/alpha tropes in NSFW scenes.</div>
+                  </div>
+                  <button type="button" class="sd-switch" id="sd_chem_nsfw_sw" data-act="toggleChemNsfw" aria-label="Toggle Pace-Match Intimacy"></button>
+                </div>
+
+                <span class="sd-label" style="margin-top:2px;">Behavioral Soft Tells</span>
+                <div class="sd-row-wrap">
+                  ${CHEMISTRY_TELLS.map((t) => `<button type="button" class="sd-tell-chip" data-tell="${t.id}">${esc(t.label)}</button>`).join('')}
+                </div>
+
+                <span class="sd-label" style="margin-top:2px;">Custom Tell (This Chat)</span>
+                <input type="text" class="sd-input" id="sd_chem_tell" maxlength="220" placeholder="e.g. dry humor never bites, pulls her closer instead of freezing up…" />
+              </div>
+            </div>
+          </div>
+
+          <div class="sd-elbow r2l"></div>
+
+          <!-- 05: VARIETY (LEFT, global) -->
+          <div class="sd-sec side-left" id="sd_sec_variety">
+            <i class="sd-node"></i>
+            <button type="button" class="sd-sec-head" data-sec="variety">
+              <span class="sd-num">05</span>
+              <span class="sd-sec-titles">
+                <span class="sd-sec-title">Variety</span>
+                <span class="sd-sec-sub" id="sd_var_sub">break repeats · fresh regen angles</span>
+              </span>
+              <span class="sd-sec-pill sd-hidden" id="sd_var_pill">ON</span>
+              <span class="sd-plus">${PLUS_SVG}</span>
+            </button>
+            <div class="sd-sec-body">
+              <div class="sd-row">
+                <div>
+                  <div class="sd-mini-title" style="font-size:11px;">Skip First Instinct</div>
+                  <div class="sd-sub">Discards the obvious canned quip even on fresh chats.</div>
+                </div>
+                <button type="button" class="sd-switch" id="sd_var_skip_sw" data-act="toggleVarSkip" aria-label="Toggle Skip First Instinct"></button>
+              </div>
+
+              <div class="sd-row">
+                <div>
+                  <div class="sd-mini-title" style="font-size:11px;">Auto-Rotate Regen</div>
+                  <div class="sd-sub">Swaps opening angle on every regenerate / swipe.</div>
+                </div>
+                <button type="button" class="sd-switch" id="sd_var_rot_sw" data-act="toggleVarRotate" aria-label="Toggle Auto-Rotate Regen"></button>
+              </div>
+
+              <div class="sd-clock-box">
+                <div class="sd-row">
+                  <span class="sd-sub" id="sd_var_angle_txt" style="color:#ffffff !important;font-weight:700;">Angle: Auto</span>
+                  <div style="display:flex;align-items:center;gap:4px;">
+                    <button type="button" class="sd-ghost-btn" data-act="nextAngle">Next Angle →</button>
+                    <button type="button" class="sd-ghost-btn off sd-hidden" id="sd_var_reset_btn" data-act="resetAngle">Reset</button>
+                  </div>
+                </div>
+              </div>
+
+              <span class="sd-label" style="margin-top:2px;">Last Reply Felt Off (One-Turn Fix)</span>
+              <div class="sd-row-wrap">
+                ${QUICK_FIXES.map((q) => `<button type="button" class="sd-tell-chip" data-qfix="${q.id}">${esc(q.label)}</button>`).join('')}
+              </div>
+
+              <div class="sd-row" style="margin-top:2px;">
+                <span class="sd-label">Mute Stuck Phrases (Temp)</span>
+                <button type="button" class="sd-ghost-btn off sd-hidden" id="sd_var_clear_mutes" data-act="clearMutes">Clear all</button>
+              </div>
+              <div class="sd-row" style="gap:5px;">
+                <input type="text" class="sd-input" id="sd_var_mute_input" maxlength="64" placeholder="e.g. it's new…" />
+                <button type="button" class="sd-action-btn" data-act="addMute">Mute</button>
+              </div>
+              <div class="sd-row-wrap" id="sd_var_mute_chips"></div>
+            </div>
+          </div>
+
+          <!-- Compact Launcher Placement Choice -->
+          <div class="sd-launcher-row">
+            <span class="sd-label" style="flex:none;">Button</span>
+            <div class="sd-seg" style="max-width:196px;">
+              <button type="button" class="sd-seg-btn" data-launcher="top">Top Bar</button>
+              <button type="button" class="sd-seg-btn" data-launcher="float">Floating</button>
+              <button type="button" class="sd-seg-btn" data-launcher="both">Both</button>
+            </div>
+            <button type="button" class="sd-ghost-btn off sd-hidden" id="sd_float_reset_btn" data-act="resetFloatPos" title="Reset floating button position">Reset</button>
+          </div>
+
           <button type="button" class="sd-preview-toggle sd-hidden" id="sd_preview_toggle" data-act="togglePreview">Show Prompt Preview</button>
           <div class="sd-preview sd-hidden" id="sd_preview"></div>
           <div class="sd-tail"></div>
@@ -1861,6 +2316,27 @@ export function setup(ctx) {
   const secPulseEl = overlay.querySelector('#sd_sec_pulse');
   const secDialsEl = overlay.querySelector('#sd_sec_dials');
   const secSlopEl = overlay.querySelector('#sd_sec_antislop');
+  const secChemEl = overlay.querySelector('#sd_sec_chemistry');
+  const secVarEl = overlay.querySelector('#sd_sec_variety');
+  const chemPillEl = overlay.querySelector('#sd_chem_pill');
+  const chemSubEl = overlay.querySelector('#sd_chem_sub');
+  const chemTrigsEl = overlay.querySelector('#sd_chem_trigs');
+  const chemDetailsEl = overlay.querySelector('#sd_chem_details');
+  const chemSplitSwEl = overlay.querySelector('#sd_chem_split_sw');
+  const chemRecipSwEl = overlay.querySelector('#sd_chem_recip_sw');
+  const chemBanterSwEl = overlay.querySelector('#sd_chem_banter_sw');
+  const chemNsfwSwEl = overlay.querySelector('#sd_chem_nsfw_sw');
+  const chemTellEl = overlay.querySelector('#sd_chem_tell');
+  const varPillEl = overlay.querySelector('#sd_var_pill');
+  const varSubEl = overlay.querySelector('#sd_var_sub');
+  const varSkipSwEl = overlay.querySelector('#sd_var_skip_sw');
+  const varRotSwEl = overlay.querySelector('#sd_var_rot_sw');
+  const varAngleTxtEl = overlay.querySelector('#sd_var_angle_txt');
+  const varResetBtnEl = overlay.querySelector('#sd_var_reset_btn');
+  const varMuteInputEl = overlay.querySelector('#sd_var_mute_input');
+  const varMuteChipsEl = overlay.querySelector('#sd_var_mute_chips');
+  const varClearMutesEl = overlay.querySelector('#sd_var_clear_mutes');
+  const floatResetBtnEl = overlay.querySelector('#sd_float_reset_btn');
 
   const pulseSubEl = overlay.querySelector('#sd_pulse_sub');
   const pulsePillEl = overlay.querySelector('#sd_pulse_pill');
@@ -1913,18 +2389,35 @@ export function setup(ctx) {
   function placeDropdown() {
     const vvH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
     let top = 54;
-    if (topBtn.isConnected) {
+    let maxH = Math.max(220, Math.round(vvH - 68));
+    if (topBtn.isConnected && launcherMode !== 'float') {
       const r = topBtn.getBoundingClientRect();
       if (r.bottom > 0 && r.bottom < vvH * 0.4) top = Math.round(r.bottom + 8);
+      top = Math.max(46, Math.min(vvH - 180, top));
+      maxH = Math.max(200, Math.round(vvH - top - 14));
+    } else if (floatBtn.isConnected) {
+      const r = floatBtn.getBoundingClientRect();
+      if (r.top < vvH * 0.42) {
+        top = Math.round(Math.min(vvH - 220, r.bottom + 8));
+        maxH = Math.max(200, Math.round(vvH - top - 14));
+      } else {
+        top = 46;
+        maxH = Math.max(220, Math.min(Math.round(vvH * 0.78), Math.round(r.top - 54)));
+        if (maxH < 280) maxH = Math.max(220, Math.round(vvH - 64));
+      }
     }
-    top = Math.max(46, Math.min(vvH - 180, top));
     dropdownEl.style.top = `${top}px`;
     dropdownEl.style.right = '10px';
-    dropdownEl.style.maxHeight = `${Math.max(200, Math.round(vvH - top - 14))}px`;
+    dropdownEl.style.maxHeight = `${maxH}px`;
+  }
+
+  function quickFixCount() {
+    const vs = state.varietyStatus || DEFAULT_VARIETY_STATUS;
+    return (Array.isArray(vs.quickFixes) ? vs.quickFixes.length : 0) + (vs.queuedAngle !== null && vs.queuedAngle !== undefined ? 1 : 0);
   }
 
   function armedCount() {
-    return state.activeDials.length + (state.whisper.trim() ? 1 : 0);
+    return state.activeDials.length + (state.whisper.trim() ? 1 : 0) + quickFixCount();
   }
 
   function syncWarnUI() {
@@ -1941,35 +2434,56 @@ export function setup(ctx) {
     const n = armedCount();
     const lw = state.livingWorld;
     const ps = state.pulseStatus;
-    const activeAnything = (lw.worldEnabled && lw.autoPulse) || state.antiSlop.enabled;
+    const chemOn = state.chemistry && state.chemistry.bond !== 'off';
+    const varOn = state.variety && (state.variety.skipObvious || state.variety.rotateRegen || (state.variety.mutePhrases && state.variety.mutePhrases.length > 0));
+    const activeAnything = (lw.worldEnabled && lw.autoPulse) || state.antiSlop.enabled || chemOn || varOn;
     const nextKey = n > 0 ? `b:${n}` : ps.forcePulse ? 'b:!' : activeAnything ? 'd' : '';
 
     if (nextKey !== lastBadgeKey) {
       lastBadgeKey = nextKey;
       if (nextKey.startsWith('b:')) {
-        tbBadgeEl.textContent = nextKey.slice(2);
+        const txt = nextKey.slice(2);
+        tbBadgeEl.textContent = txt;
         tbBadgeEl.classList.remove('sd-tb-hidden');
         tbDotEl.classList.add('sd-tb-hidden');
+        fbBadgeEl.textContent = txt;
+        fbBadgeEl.classList.remove('sd-tb-hidden');
+        fbDotEl.classList.add('sd-tb-hidden');
       } else if (nextKey === 'd') {
         tbBadgeEl.classList.add('sd-tb-hidden');
         tbDotEl.classList.remove('sd-tb-hidden');
+        fbBadgeEl.classList.add('sd-tb-hidden');
+        fbDotEl.classList.remove('sd-tb-hidden');
       } else {
         tbBadgeEl.classList.add('sd-tb-hidden');
         tbDotEl.classList.add('sd-tb-hidden');
+        fbBadgeEl.classList.add('sd-tb-hidden');
+        fbDotEl.classList.add('sd-tb-hidden');
       }
     }
     topBtn.classList.toggle('open', isOpen);
     topBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    floatBtn.classList.toggle('open', isOpen);
+    floatBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
   }
 
   function syncSectionsUI() {
     secPulseEl.classList.toggle('open', openSections.has('pulse'));
     secDialsEl.classList.toggle('open', openSections.has('dials'));
     secSlopEl.classList.toggle('open', openSections.has('antislop'));
+    secChemEl.classList.toggle('open', openSections.has('chemistry'));
+    secVarEl.classList.toggle('open', openSections.has('variety'));
+
+    const chemOn = state.chemistry && state.chemistry.bond !== 'off';
+    const v = state.variety || DEFAULT_VARIETY;
+    const varOn = v.skipObvious || v.rotateRegen || (Array.isArray(v.mutePhrases) && v.mutePhrases.length > 0) || quickFixCount() > 0;
+    const dialArmed = state.activeDials.length + (state.whisper.trim() ? 1 : 0);
 
     secPulseEl.classList.toggle('active', state.livingWorld.worldEnabled && (state.livingWorld.autoPulse || state.pulseStatus.forcePulse));
-    secDialsEl.classList.toggle('active', armedCount() > 0);
+    secDialsEl.classList.toggle('active', dialArmed > 0);
     secSlopEl.classList.toggle('active', state.antiSlop.enabled);
+    secChemEl.classList.toggle('active', chemOn);
+    secVarEl.classList.toggle('active', varOn);
   }
 
   function renderNpcListPanel() {
@@ -2207,7 +2721,7 @@ export function setup(ctx) {
   }
 
   function syncDialsUI() {
-    const n = armedCount();
+    const n = state.activeDials.length + (state.whisper.trim() ? 1 : 0);
     dialsPillEl.classList.toggle('sd-hidden', n <= 0);
     dialsPillEl.textContent = state.sticky ? `${n} LOCK` : String(n);
 
@@ -2271,6 +2785,125 @@ export function setup(ctx) {
       .join('');
   }
 
+  function syncChemistryUI() {
+    const c = state.chemistry || DEFAULT_CHEMISTRY;
+    const tr = state.chemistryStatus || {};
+    const isOn = c.bond !== 'off';
+    chemPillEl.classList.toggle('sd-hidden', !isOn);
+    chemPillEl.textContent = (BOND_LABELS[c.bond] || 'ON').toUpperCase();
+    chemSubEl.textContent = isOn
+      ? `${BOND_LABELS[c.bond]} · ${c.warmth}${(c.tells && c.tells.length) ? ` · ${c.tells.length} tells` : ''}`
+      : 'anti-robot · bond · pace-match';
+
+    overlay.querySelectorAll('[data-bond]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.bond === c.bond);
+    });
+    overlay.querySelectorAll('[data-warmth]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.warmth === c.warmth);
+    });
+    chemDetailsEl.classList.toggle('sd-dimmed', !isOn);
+    chemSplitSwEl.classList.toggle('on', Boolean(c.privateSplit));
+    chemRecipSwEl.classList.toggle('on', Boolean(c.reciprocate));
+    chemBanterSwEl.classList.toggle('on', Boolean(c.banterNotCruel));
+    chemNsfwSwEl.classList.toggle('on', Boolean(c.nsfwMatch));
+
+    const tellSet = new Set(Array.isArray(c.tells) ? c.tells : []);
+    overlay.querySelectorAll('[data-tell]').forEach((b) => {
+      b.classList.toggle('on', tellSet.has(b.dataset.tell));
+    });
+    if (document.activeElement !== chemTellEl) chemTellEl.value = c.customTell || '';
+
+    const tags = [];
+    if (tr.intimate) tags.push('NSFW');
+    else if (tr.affection) tags.push('Touch');
+    if (tr.privateScene) tags.push('Private');
+    else if (tr.public) tags.push('Public');
+    if (tr.tension) tags.push('Banter');
+    chemTrigsEl.innerHTML = tags.map((t) => `<span class="sd-trig-pill">${t}</span>`).join('');
+  }
+
+  function syncVarietyUI() {
+    const v = state.variety || DEFAULT_VARIETY;
+    const vs = state.varietyStatus || DEFAULT_VARIETY_STATUS;
+    const qfs = Array.isArray(vs.quickFixes) ? vs.quickFixes : [];
+    const mutes = Array.isArray(v.mutePhrases) ? v.mutePhrases : [];
+    const activeCount = (v.skipObvious ? 1 : 0) + (v.rotateRegen ? 1 : 0) + (mutes.length ? 1 : 0) + (qfs.length ? 1 : 0) + (vs.queuedAngle !== null && vs.queuedAngle !== undefined ? 1 : 0);
+
+    varPillEl.classList.toggle('sd-hidden', activeCount === 0);
+    varPillEl.textContent = qfs.length > 0 ? `${qfs.length} FIX` : mutes.length > 0 ? `${mutes.length} MUTE` : 'ON';
+    varSubEl.textContent = qfs.length > 0
+      ? `${qfs.length} one-turn fix armed`
+      : mutes.length > 0
+        ? `${mutes.length} muted · ${v.rotateRegen ? 'rotating' : 'fresh'}`
+        : v.rotateRegen || v.skipObvious
+          ? `${v.skipObvious ? 'skip-1st' : ''}${v.skipObvious && v.rotateRegen ? ' · ' : ''}${v.rotateRegen ? 'auto-rotate' : ''}`
+          : 'break repeats · fresh regen angles';
+
+    varSkipSwEl.classList.toggle('on', Boolean(v.skipObvious));
+    varRotSwEl.classList.toggle('on', Boolean(v.rotateRegen));
+
+    const angIdx = vs.queuedAngle !== null && vs.queuedAngle !== undefined ? vs.queuedAngle : vs.lastAngleIdx;
+    if (angIdx !== null && angIdx !== undefined && VARIETY_ANGLES[angIdx]) {
+      varAngleTxtEl.textContent = `${vs.queuedAngle !== null && vs.queuedAngle !== undefined ? 'Next' : 'Last'}: ${VARIETY_ANGLES[angIdx].label} (${angIdx + 1}/${VARIETY_ANGLES.length})`;
+      varResetBtnEl.classList.remove('sd-hidden');
+    } else {
+      varAngleTxtEl.textContent = v.rotateRegen ? 'Angle: Auto on regen' : 'Angle: Auto (off)';
+      varResetBtnEl.classList.add('sd-hidden');
+    }
+
+    const qfSet = new Set(qfs);
+    overlay.querySelectorAll('[data-qfix]').forEach((b) => {
+      b.classList.toggle('on', qfSet.has(b.dataset.qfix));
+    });
+
+    varClearMutesEl.classList.toggle('sd-hidden', mutes.length === 0);
+    varMuteChipsEl.innerHTML = mutes.length
+      ? mutes.map((p, i) => `<button type="button" class="sd-chip" data-rm-mute="${i}" title="Unmute">${esc(p)} ×</button>`).join('')
+      : `<span class="sd-sub">No muted phrases yet.</span>`;
+  }
+
+  function syncLauncherUI() {
+    overlay.querySelectorAll('[data-launcher]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.launcher === launcherMode);
+    });
+    floatResetBtnEl.classList.toggle('sd-hidden', !(floatPos && (launcherMode === 'float' || launcherMode === 'both')));
+  }
+
+  function addMutedPhrase() {
+    const val = varMuteInputEl.value.trim();
+    if (!val) return;
+    const cur = state.variety && Array.isArray(state.variety.mutePhrases) ? state.variety.mutePhrases : [];
+    if (!cur.some((x) => x.toLowerCase() === val.toLowerCase())) {
+      varMuteInputEl.value = '';
+      void pushVariety({ mutePhrases: [...cur, val] });
+    }
+  }
+
+  async function pushChemistry(patch) {
+    state.chemistry = { ...(state.chemistry || DEFAULT_CHEMISTRY), ...patch };
+    syncAll();
+    try {
+      const res = await rpc('sd_set_chemistry', { chemistry: state.chemistry });
+      applyStateResponse(res);
+    } catch (err) { handleRpcError('sd_set_chemistry', err); }
+  }
+
+  async function pushVariety(patch) {
+    state.variety = { ...(state.variety || DEFAULT_VARIETY), ...patch };
+    syncAll();
+    try {
+      const res = await rpc('sd_set_variety', { variety: state.variety });
+      applyStateResponse(res);
+    } catch (err) { handleRpcError('sd_set_variety', err); }
+  }
+
+  async function pushVarietyAction(action, fixId) {
+    try {
+      const res = await rpc('sd_variety_action', fixId ? { action, fixId } : { action });
+      applyStateResponse(res);
+    } catch (err) { handleRpcError('sd_variety_action', err); }
+  }
+
   function syncPreviewAndFooter() {
     const hasPreview = Boolean(preview.trim());
     previewToggleEl.classList.toggle('sd-hidden', !hasPreview);
@@ -2296,6 +2929,8 @@ export function setup(ctx) {
     } else {
       parts.push(`ROLL ${ps.turnCount}/${lw.interval} · ${(SCENE_LABELS[ps.lastSceneMode] || 'NEUTRAL').toUpperCase()}`);
     }
+    if (state.chemistry && state.chemistry.bond !== 'off') parts.push((BOND_LABELS[state.chemistry.bond] || 'CHEM').toUpperCase());
+    if (state.variety && (state.variety.skipObvious || state.variety.rotateRegen || (state.variety.mutePhrases && state.variety.mutePhrases.length))) parts.push('VAR');
     if (state.antiSlop.enabled) parts.push('SHIELD');
 
     footerStatusEl.textContent = parts.join(' · ');
@@ -2311,6 +2946,9 @@ export function setup(ctx) {
     syncPulseUI();
     syncDialsUI();
     syncAntiSlopUI();
+    syncChemistryUI();
+    syncVarietyUI();
+    syncLauncherUI();
     syncPreviewAndFooter();
   }
 
@@ -2562,6 +3200,58 @@ export function setup(ctx) {
       return;
     }
 
+    const bondBtn = target?.closest?.('[data-bond]');
+    if (bondBtn) { void pushChemistry({ bond: bondBtn.dataset.bond }); return; }
+
+    const warmthBtn = target?.closest?.('[data-warmth]');
+    if (warmthBtn) { void pushChemistry({ warmth: warmthBtn.dataset.warmth }); return; }
+
+    const tellBtn = target?.closest?.('[data-tell]');
+    if (tellBtn) {
+      const tid = tellBtn.dataset.tell;
+      const cur = Array.isArray(state.chemistry.tells) ? state.chemistry.tells : [];
+      const next = cur.includes(tid) ? cur.filter((x) => x !== tid) : [...cur, tid];
+      void pushChemistry({ tells: next });
+      return;
+    }
+
+    const qfixBtn = target?.closest?.('[data-qfix]');
+    if (qfixBtn) {
+      const fid = qfixBtn.dataset.qfix;
+      const cur = Array.isArray(state.varietyStatus.quickFixes) ? [...state.varietyStatus.quickFixes] : [];
+      const idx = cur.indexOf(fid);
+      if (idx >= 0) cur.splice(idx, 1);
+      else cur.push(fid);
+      state.varietyStatus = { ...state.varietyStatus, quickFixes: cur };
+      syncAll();
+      void pushVarietyAction('toggleQuickFix', fid);
+      return;
+    }
+
+    const rmMuteBtn = target?.closest?.('[data-rm-mute]');
+    if (rmMuteBtn) {
+      const idx = Number(rmMuteBtn.dataset.rmMute);
+      const next = [...(state.variety.mutePhrases || [])];
+      if (Number.isInteger(idx) && idx >= 0 && idx < next.length) {
+        next.splice(idx, 1);
+        void pushVariety({ mutePhrases: next });
+      }
+      return;
+    }
+
+    const launchBtn = target?.closest?.('[data-launcher]');
+    if (launchBtn) {
+      const mode = launchBtn.dataset.launcher;
+      if (mode === 'top' || mode === 'float' || mode === 'both') {
+        launcherMode = mode;
+        saveUiPrefs();
+        syncLauncherUI();
+        mountIntoTopBar(true);
+        if (isOpen) placeDropdown();
+      }
+      return;
+    }
+
     const sugBtn = target?.closest?.('[data-add-suggest]');
     if (sugBtn) {
       const phrase = sugBtn.dataset.addSuggest?.trim();
@@ -2576,16 +3266,17 @@ export function setup(ctx) {
     if (act === 'close') {
       closeSheet();
     } else if (act === 'footerJump') {
-      const targetSec = armedCount() > 0 ? 'dials' : 'pulse';
+      const targetSec = quickFixCount() > 0 ? 'variety' : (state.activeDials.length > 0 || state.whisper.trim()) ? 'dials' : 'pulse';
       openSections.add(targetSec);
       try { localStorage.setItem(SEC_KEY, JSON.stringify(Array.from(openSections))); } catch {}
       syncSectionsUI();
-      (targetSec === 'dials' ? secDialsEl : secPulseEl)?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      (targetSec === 'variety' ? secVarEl : targetSec === 'dials' ? secDialsEl : secPulseEl)?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
     } else if (act === 'footerAction') {
       if (armedCount() > 0 || state.pulseStatus.forcePulse) {
         state.activeDials = [];
         state.whisper = '';
         state.pulseStatus = { ...state.pulseStatus, forcePulse: false, forcedKind: null };
+        state.varietyStatus = { ...state.varietyStatus, quickFixes: [], queuedAngle: null };
         recomputeLocalPulseStatus();
         syncAll();
         void rpc('sd_clear_dials').then(applyStateResponse).catch((err) => handleRpcError('sd_clear_dials', err));
@@ -2657,6 +3348,7 @@ export function setup(ctx) {
       state.activeDials = [];
       state.whisper = '';
       state.pulseStatus = { ...state.pulseStatus, forcePulse: false, forcedKind: null };
+        state.varietyStatus = { ...state.varietyStatus, quickFixes: [], queuedAngle: null };
       recomputeLocalPulseStatus();
       syncAll();
       void rpc('sd_clear_dials').then(applyStateResponse).catch((err) => handleRpcError('sd_clear_dials', err));
@@ -2664,6 +3356,31 @@ export function setup(ctx) {
       void pushAntiSlop({ enabled: !state.antiSlop.enabled });
     } else if (act === 'addBan') {
       addCustomBan();
+    } else if (act === 'toggleChemSplit') {
+      void pushChemistry({ privateSplit: !state.chemistry.privateSplit });
+    } else if (act === 'toggleChemRecip') {
+      void pushChemistry({ reciprocate: !state.chemistry.reciprocate });
+    } else if (act === 'toggleChemBanter') {
+      void pushChemistry({ banterNotCruel: !state.chemistry.banterNotCruel });
+    } else if (act === 'toggleChemNsfw') {
+      void pushChemistry({ nsfwMatch: !state.chemistry.nsfwMatch });
+    } else if (act === 'toggleVarSkip') {
+      void pushVariety({ skipObvious: !state.variety.skipObvious });
+    } else if (act === 'toggleVarRotate') {
+      void pushVariety({ rotateRegen: !state.variety.rotateRegen });
+    } else if (act === 'nextAngle') {
+      void pushVarietyAction('nextAngle');
+    } else if (act === 'resetAngle') {
+      void pushVarietyAction('resetAngle');
+    } else if (act === 'addMute') {
+      addMutedPhrase();
+    } else if (act === 'clearMutes') {
+      void pushVarietyAction('clearMutes');
+    } else if (act === 'resetFloatPos') {
+      floatPos = null;
+      try { localStorage.removeItem(FLOAT_POS_KEY); } catch {}
+      placeFloatBtn(true);
+      syncLauncherUI();
     } else if (act === 'togglePreview') {
       showPreview = !showPreview;
       saveUiPrefs();
@@ -2688,17 +3405,35 @@ export function setup(ctx) {
     if (e.key === 'Enter') { e.preventDefault(); submitCast(); }
   });
 
+  chemTellEl.addEventListener('input', () => {
+    state.chemistry = { ...(state.chemistry || DEFAULT_CHEMISTRY), customTell: chemTellEl.value };
+    if (chemTellTimer) clearTimeout(chemTellTimer);
+    chemTellTimer = setTimeout(() => { void pushChemistry({ customTell: state.chemistry.customTell }); }, 320);
+  });
+  chemTellEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (chemTellTimer) clearTimeout(chemTellTimer);
+      void pushChemistry({ customTell: chemTellEl.value });
+      chemTellEl.blur();
+    }
+  });
+  varMuteInputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addMutedPhrase(); }
+  });
+
   whisperEl.addEventListener('input', () => {
     state.whisper = whisperEl.value;
     syncTopBarBadge();
     syncPreviewAndFooter();
-    clearBtnEl.disabled = armedCount() === 0 && !state.pulseStatus.forcePulse;
+    clearBtnEl.disabled = (state.activeDials.length + (state.whisper.trim() ? 1 : 0)) === 0 && !state.pulseStatus.forcePulse;
     if (whisperTimer) clearTimeout(whisperTimer);
+    if (chemTellTimer) clearTimeout(chemTellTimer);
     whisperTimer = setTimeout(() => { void pushDials({ whisper: state.whisper }); }, 280);
   });
 
   const onKeyDown = (e) => { if (e.key === 'Escape' && isOpen) closeSheet(); };
-  const onViewportChange = () => { scheduleMount(); if (isOpen) placeDropdown(); };
+  const onViewportChange = () => { scheduleMount(); if (floatBtn.isConnected) placeFloatBtn(false); if (isOpen) placeDropdown(); };
   const onAnyTap = () => { setTimeout(scheduleMount, 80); setTimeout(scheduleMount, 280); };
 
   window.addEventListener('keydown', onKeyDown);
@@ -2736,6 +3471,7 @@ export function setup(ctx) {
     for (const [, entry] of pending) entry.reject(new Error('Extension unloaded'));
     pending.clear();
     topBtn.remove();
+    floatBtn.remove();
     overlay.remove();
     styleEl.remove();
   };
