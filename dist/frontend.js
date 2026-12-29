@@ -1,5 +1,14 @@
 /**
- * Silent Director v1.4.0 — Lumiverse Spindle Frontend (dist/frontend.js)
+ * Silent Director v1.4.1 — Lumiverse Spindle Frontend (dist/frontend.js)
+ *
+ * Release v1.4.1 (Injection Controls + Built-in Role/Depth Guide + Macro Expansion):
+ * - Adds compact `INJECTION` box (mirrors Lumiverse Author's Note Role & Depth):
+ *   - Role: `System` | `User` | `Attach` (appends to outgoing latest user msg — best for Claude/proxies)
+ *   - Depth: `0 · End` | `1 · Before` (matches Lumiverse Author's Note wording)
+ *   - Format: `Note` (no "OOC" word, avoids "No OOC commands" presets) | `((OOC))`
+ *   - `Fill Real Names` toggle (auto-replaces `{{char}}` / `{{user}}` with detected names)
+ *   - Collapsible `? Guide` explaining System vs User vs Attach, Depth 0 vs 1, and Claude tips.
+ * - Fixes misplaced `clearTimeout(chemTellTimer)` inside `whisperEl` input handler -> moved to cleanup.
  *
  * Release v1.4.0 (AMOLED v1.3.4 Base + 04 Chemistry + 05 Variety + Floating Button):
  * - Adds `04 CHEMISTRY` (right): per-chat bond stage, warmth register, scene-reactive triggers,
@@ -36,7 +45,7 @@
  * - Cleans up unused CSS/dead UI branches while keeping every feature intact.
  */
 
-const EXPECTED_BACKEND = '1.4.0';
+const EXPECTED_BACKEND = '1.4.1';
 
 const TOPBAR_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none;">' +
@@ -159,6 +168,13 @@ const DEFAULT_VARIETY_STATUS = {
   lastAngleIdx: null,
   angleCount: 6,
   quickFixes: [],
+};
+
+const DEFAULT_INJECT_PREFS = {
+  sendAs: 'system',
+  depth: 1,
+  wrapMode: 'brackets',
+  autoNames: true,
 };
 
 const DEFAULT_LIVING_WORLD = {
@@ -1213,6 +1229,31 @@ const STYLE_CSS = `
   border: 1px solid rgba(255, 255, 255, 0.22) !important;
   color: #f4f4f5 !important;
 }
+
+/* ---------- Injection Settings Card + Guide ---------- */
+#sd_overlay .sd-inject-box {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 7px !important;
+  margin: 6px 0 2px 18px !important;
+  padding: 8px 9px !important;
+  border-radius: 11px !important;
+  background: rgba(255, 255, 255, 0.03) !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+}
+#sd_overlay .sd-guide-panel {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 5px !important;
+  padding: 8px 9px !important;
+  border-radius: 9px !important;
+  background: rgba(0, 0, 0, 0.42) !important;
+  border: 1px dashed rgba(255, 255, 255, 0.22) !important;
+  font-size: 9.8px !important;
+  line-height: 1.38 !important;
+  color: rgba(255, 255, 255, 0.78) !important;
+}
+#sd_overlay .sd-guide-panel b { color: #ffffff !important; }
 #sd_overlay .sd-hidden { display: none !important; }
 `;
 
@@ -1266,6 +1307,7 @@ export function setup(ctx) {
     activeDials: [],
     whisper: '',
     sticky: false,
+    injectPrefs: { ...DEFAULT_INJECT_PREFS },
     customDials: [],
     antiSlop: { enabled: false, level: 'light', customBans: [] },
     chemistry: { ...DEFAULT_CHEMISTRY, tells: [] },
@@ -1286,6 +1328,7 @@ export function setup(ctx) {
   let showNpcList = false;
   let editingCastId = null;
   let showPreview = false;
+  let showInjectGuide = false;
   let launcherMode = 'top'; // 'top' | 'float' | 'both'
   let floatPos = null;
   let openSections = new Set(['pulse']);
@@ -1388,6 +1431,14 @@ export function setup(ctx) {
       activeDials: Array.isArray(incoming.activeDials) ? incoming.activeDials : state.activeDials,
       whisper: typeof incoming.whisper === 'string' ? incoming.whisper : state.whisper,
       sticky: typeof incoming.sticky === 'boolean' ? incoming.sticky : state.sticky,
+      injectPrefs: incoming.injectPrefs && typeof incoming.injectPrefs === 'object'
+        ? {
+            sendAs: ['system', 'user', 'attach'].includes(incoming.injectPrefs.sendAs) ? incoming.injectPrefs.sendAs : state.injectPrefs.sendAs,
+            depth: Number(incoming.injectPrefs.depth) === 0 ? 0 : 1,
+            wrapMode: incoming.injectPrefs.wrapMode === 'ooc' ? 'ooc' : 'brackets',
+            autoNames: typeof incoming.injectPrefs.autoNames === 'boolean' ? incoming.injectPrefs.autoNames : true,
+          }
+        : state.injectPrefs,
       customDials: Array.isArray(incoming.customDials) ? incoming.customDials : state.customDials,
       chemistry: incoming.chemistry && typeof incoming.chemistry === 'object'
         ? {
@@ -2295,6 +2346,58 @@ export function setup(ctx) {
             <button type="button" class="sd-ghost-btn off sd-hidden" id="sd_float_reset_btn" data-act="resetFloatPos" title="Reset floating button position">Reset</button>
           </div>
 
+          <!-- Compact Injection Role / Depth Card (mirrors Lumiverse Author's Note) -->
+          <div class="sd-inject-box">
+            <div class="sd-row">
+              <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+                <span class="sd-label">Injection</span>
+                <span class="sd-trig-pill" id="sd_inj_badge">SYS · D1</span>
+              </div>
+              <button type="button" class="sd-ghost-btn off" id="sd_inj_guide_btn" data-act="toggleInjectGuide">? Guide</button>
+            </div>
+
+            <div class="sd-row">
+              <span class="sd-label" style="flex:none;width:46px;">Role</span>
+              <div class="sd-seg">
+                <button type="button" class="sd-seg-btn" data-send-as="system">System</button>
+                <button type="button" class="sd-seg-btn" data-send-as="user">User</button>
+                <button type="button" class="sd-seg-btn" data-send-as="attach">Attach</button>
+              </div>
+            </div>
+
+            <div class="sd-row" id="sd_inj_depth_row">
+              <span class="sd-label" style="flex:none;width:46px;">Depth</span>
+              <div class="sd-seg">
+                <button type="button" class="sd-seg-btn" data-depth="0">0 · End</button>
+                <button type="button" class="sd-seg-btn" data-depth="1">1 · Before</button>
+              </div>
+            </div>
+
+            <div class="sd-row">
+              <span class="sd-label" style="flex:none;width:46px;">Format</span>
+              <div class="sd-seg">
+                <button type="button" class="sd-seg-btn" data-wrap="brackets">Note (Clean)</button>
+                <button type="button" class="sd-seg-btn" data-wrap="ooc">((OOC))</button>
+              </div>
+            </div>
+
+            <div class="sd-row">
+              <div>
+                <div class="sd-mini-title" style="font-size:10.5px;">Fill Real Names</div>
+                <div class="sd-sub" id="sd_inj_names_sub" style="font-size:9.5px;">Swaps {{char}} / {{user}} once scanned.</div>
+              </div>
+              <button type="button" class="sd-switch" id="sd_inj_names_sw" data-act="toggleAutoNames" aria-label="Toggle Fill Real Names"></button>
+            </div>
+
+            <div class="sd-guide-panel sd-hidden" id="sd_inj_guide">
+              <div><b>System (default):</b> Sends behind the scenes as a hidden rule—cleanest separation with zero chat clutter. Best for Gemini & well-behaved proxies.</div>
+              <div><b>User:</b> Sends as a separate hidden user message near the bottom. Good fallback if a proxy ignores mid-chat System notes.</div>
+              <div><b>Attach:</b> Tacks notes onto the outgoing copy of your latest message (your saved chat stays clean). Usually the strongest option for <b>Claude</b>—won't get hoisted away by Anthropic adapters.</div>
+              <div><b>Depth 0 vs 1:</b> Same idea as Lumiverse's Author's Note. <b>1 · Before</b> sits right above your latest message; <b>0 · End</b> sits right after it for stronger recency (not needed for Attach).</div>
+              <div><b>Note vs ((OOC)):</b> Keep <b>Note (Clean)</b> if your preset contains rules like "No OOC commands." Switch to <b>((OOC))</b> only if a model prefers classic OOC tags.</div>
+            </div>
+          </div>
+
           <button type="button" class="sd-preview-toggle sd-hidden" id="sd_preview_toggle" data-act="togglePreview">Show Prompt Preview</button>
           <div class="sd-preview sd-hidden" id="sd_preview"></div>
           <div class="sd-tail"></div>
@@ -2337,6 +2440,12 @@ export function setup(ctx) {
   const varMuteChipsEl = overlay.querySelector('#sd_var_mute_chips');
   const varClearMutesEl = overlay.querySelector('#sd_var_clear_mutes');
   const floatResetBtnEl = overlay.querySelector('#sd_float_reset_btn');
+  const injBadgeEl = overlay.querySelector('#sd_inj_badge');
+  const injGuideBtnEl = overlay.querySelector('#sd_inj_guide_btn');
+  const injGuideEl = overlay.querySelector('#sd_inj_guide');
+  const injDepthRowEl = overlay.querySelector('#sd_inj_depth_row');
+  const injNamesSwEl = overlay.querySelector('#sd_inj_names_sw');
+  const injNamesSubEl = overlay.querySelector('#sd_inj_names_sub');
 
   const pulseSubEl = overlay.querySelector('#sd_pulse_sub');
   const pulsePillEl = overlay.querySelector('#sd_pulse_pill');
@@ -2904,6 +3013,48 @@ export function setup(ctx) {
     } catch (err) { handleRpcError('sd_variety_action', err); }
   }
 
+  function syncInjectUI() {
+    const inj = state.injectPrefs || DEFAULT_INJECT_PREFS;
+    const roleShort = inj.sendAs === 'attach' ? 'ATT' : inj.sendAs === 'user' ? 'USR' : 'SYS';
+    const oocBit = inj.wrapMode === 'ooc' ? ' · OOC' : '';
+    injBadgeEl.textContent = inj.sendAs === 'attach' ? `${roleShort}${oocBit}` : `${roleShort} · D${inj.depth}${oocBit}`;
+
+    overlay.querySelectorAll('[data-send-as]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.sendAs === inj.sendAs);
+    });
+    overlay.querySelectorAll('[data-depth]').forEach((b) => {
+      b.classList.toggle('on', Number(b.dataset.depth) === inj.depth);
+    });
+    overlay.querySelectorAll('[data-wrap]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.wrap === inj.wrapMode);
+    });
+    injDepthRowEl.classList.toggle('sd-dimmed', inj.sendAs === 'attach');
+    injNamesSwEl.classList.toggle('on', Boolean(inj.autoNames));
+
+    const ss = state.scanStatus || DEFAULT_SCAN_STATUS;
+    if (!inj.autoNames) {
+      injNamesSubEl.textContent = 'Off — leaves raw {{char}} / {{user}} macros.';
+    } else if (ss.mainChar || ss.mainUser) {
+      injNamesSubEl.textContent = `Using: ${ss.mainChar || '{{char}}'} / ${ss.mainUser || '{{user}}'}`;
+    } else {
+      injNamesSubEl.textContent = 'Swaps {{char}} / {{user}} once 1 reply is scanned.';
+    }
+
+    injGuideBtnEl.classList.toggle('on', showInjectGuide);
+    injGuideBtnEl.classList.toggle('off', !showInjectGuide);
+    injGuideBtnEl.textContent = showInjectGuide ? 'Hide Guide' : '? Guide';
+    injGuideEl.classList.toggle('sd-hidden', !showInjectGuide);
+  }
+
+  async function pushInject(patch) {
+    state.injectPrefs = { ...(state.injectPrefs || DEFAULT_INJECT_PREFS), ...patch };
+    syncAll();
+    try {
+      const res = await rpc('sd_set_inject', { injectPrefs: state.injectPrefs });
+      applyStateResponse(res);
+    } catch (err) { handleRpcError('sd_set_inject', err); }
+  }
+
   function syncPreviewAndFooter() {
     const hasPreview = Boolean(preview.trim());
     previewToggleEl.classList.toggle('sd-hidden', !hasPreview);
@@ -2949,6 +3100,7 @@ export function setup(ctx) {
     syncChemistryUI();
     syncVarietyUI();
     syncLauncherUI();
+    syncInjectUI();
     syncPreviewAndFooter();
   }
 
@@ -3239,6 +3391,15 @@ export function setup(ctx) {
       return;
     }
 
+    const sendAsBtn = target?.closest?.('[data-send-as]');
+    if (sendAsBtn) { void pushInject({ sendAs: sendAsBtn.dataset.sendAs }); return; }
+
+    const depthBtn = target?.closest?.('[data-depth]');
+    if (depthBtn) { void pushInject({ depth: Number(depthBtn.dataset.depth) === 0 ? 0 : 1 }); return; }
+
+    const wrapBtn = target?.closest?.('[data-wrap]');
+    if (wrapBtn) { void pushInject({ wrapMode: wrapBtn.dataset.wrap === 'ooc' ? 'ooc' : 'brackets' }); return; }
+
     const launchBtn = target?.closest?.('[data-launcher]');
     if (launchBtn) {
       const mode = launchBtn.dataset.launcher;
@@ -3381,6 +3542,12 @@ export function setup(ctx) {
       try { localStorage.removeItem(FLOAT_POS_KEY); } catch {}
       placeFloatBtn(true);
       syncLauncherUI();
+    } else if (act === 'toggleAutoNames') {
+      void pushInject({ autoNames: !state.injectPrefs.autoNames });
+    } else if (act === 'toggleInjectGuide') {
+      showInjectGuide = !showInjectGuide;
+      syncInjectUI();
+      if (showInjectGuide) injGuideEl?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
     } else if (act === 'togglePreview') {
       showPreview = !showPreview;
       saveUiPrefs();
@@ -3428,7 +3595,6 @@ export function setup(ctx) {
     syncPreviewAndFooter();
     clearBtnEl.disabled = (state.activeDials.length + (state.whisper.trim() ? 1 : 0)) === 0 && !state.pulseStatus.forcePulse;
     if (whisperTimer) clearTimeout(whisperTimer);
-    if (chemTellTimer) clearTimeout(chemTellTimer);
     whisperTimer = setTimeout(() => { void pushDials({ whisper: state.whisper }); }, 280);
   });
 
@@ -3459,6 +3625,7 @@ export function setup(ctx) {
     if (mountTimer2) clearTimeout(mountTimer2);
     if (healthInterval) clearInterval(healthInterval);
     if (whisperTimer) clearTimeout(whisperTimer);
+    if (chemTellTimer) clearTimeout(chemTellTimer);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onViewportChange);
     window.removeEventListener('popstate', onViewportChange);
