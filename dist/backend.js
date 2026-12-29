@@ -1,5 +1,16 @@
 /**
- * Silent Director v1.4.0 — Lumiverse Spindle Backend (dist/backend.js)
+ * Silent Director v1.4.1 — Lumiverse Spindle Backend (dist/backend.js)
+ *
+ * Release v1.4.1:
+ * - Adds `injectPrefs` (persisted in `director_prefs.json` + `sd_set_inject` RPC):
+ *   - `sendAs`: `'system'` (default) | `'user'` | `'attach'` (appends to outgoing latest user msg).
+ *   - `depth`: `0` (very end, after latest msg) | `1` (before latest msg).
+ *   - `wrapMode`: `'brackets'` (default, avoids "No OOC commands" rules) | `'ooc'` (`((OOC: ...))`).
+ *   - `autoNames`: auto-expands `{{char}}` / `{{user}}` to detected real names when available.
+ * - Tightens `buildDialsBlock` phrasing slightly so explicit directives (e.g. timeskips) aren't
+ *   softened away as optional flavor on Claude.
+ * - Handles both string and multi-part array `content` safely in `attach` mode without mutating
+ *   upstream message objects.
  *
  * Release v1.4.0:
  * - Adds `04 CHEMISTRY` (per-chat in `chemistry.json`): bond stage (`off`/`wary`/`soft_spot`/`established`),
@@ -44,7 +55,7 @@
  * Operator-scoped safe: isolates state per `userId` and replies with `frontendSessionId`.
  */
 
-const BACKEND_VERSION = '1.4.0';
+const BACKEND_VERSION = '1.4.1';
 
 const DIALS = [
   // Living-World Dials (4)
@@ -142,6 +153,15 @@ const SCENE_LABELS = {
 };
 
 const GENERIC_USER_NAMES = new Set(['user','human','you','player','persona','anon','anonymous','me','self','assistant','system','bot','char','character','ai','narrator']);
+
+const VALID_SEND_MODES = new Set(['system', 'user', 'attach']);
+const VALID_WRAP_MODES = new Set(['brackets', 'ooc']);
+const DEFAULT_INJECT_PREFS = {
+  sendAs: 'system', // 'system' | 'user' | 'attach'
+  depth: 1, // 0 = end (after latest msg) | 1 = before latest msg
+  wrapMode: 'brackets', // 'brackets' | 'ooc'
+  autoNames: true, // expand {{char}} / {{user}} with detected real names
+};
 
 const DEFAULT_ANTISLOP = {
   enabled: false,
@@ -403,6 +423,7 @@ function getStateSync(userId) {
       activeDials: [],
       whisper: '',
       sticky: false,
+      injectPrefs: { ...DEFAULT_INJECT_PREFS },
       antiSlop: { ...DEFAULT_ANTISLOP, customBans: [] },
       chemistryByChat: {},
       variety: { ...DEFAULT_VARIETY, mutePhrases: [] },
@@ -776,6 +797,9 @@ async function ensureState(userId) {
           : [];
         st.whisper = typeof savedPrefs.whisper === 'string' ? savedPrefs.whisper.slice(0, 280) : '';
       }
+      if (savedPrefs.injectPrefs && typeof savedPrefs.injectPrefs === 'object') {
+        st.injectPrefs = normalizeInjectPrefs(savedPrefs.injectPrefs);
+      }
     }
 
     if (savedChem && typeof savedChem === 'object' && !Array.isArray(savedChem)) {
@@ -830,11 +854,44 @@ async function persistLivingWorld(livingWorld, userId, keepChatKey) {
   await spindle.userStorage.setJson('living_world.json', livingWorld, { ...uOpt }).catch(() => {});
 }
 
+function normalizeInjectPrefs(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const sendAs = VALID_SEND_MODES.has(src.sendAs) ? src.sendAs : 'system';
+  const depth = Number(src.depth) === 0 ? 0 : 1;
+  const wrapMode = VALID_WRAP_MODES.has(src.wrapMode) ? src.wrapMode : 'brackets';
+  const autoNames = typeof src.autoNames === 'boolean' ? src.autoNames : true;
+  return { sendAs, depth, wrapMode, autoNames };
+}
+
+function cleanMacroName(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.length < 2) return '';
+  if (GENERIC_USER_NAMES.has(s.toLowerCase())) return '';
+  return s.slice(0, 48);
+}
+
+function expandMacros(text, tracker, autoNames) {
+  if (!text || !autoNames || !tracker) return text;
+  let out = text;
+  const charName = cleanMacroName(tracker.lastMainChar);
+  const userName = cleanMacroName(tracker.lastMainUser);
+  if (charName) out = out.replace(/\{\{char\}\}/gi, () => charName);
+  if (userName) out = out.replace(/\{\{user\}\}/gi, () => userName);
+  return out;
+}
+
+function formatInjectedText(text, wrapMode) {
+  if (!text) return '';
+  if (wrapMode === 'ooc') return `((OOC:\n${text}\n))`;
+  return text;
+}
+
 async function persistDirectorPrefs(st, userId) {
   const uOpt = userId ? { userId } : {};
+  const injectPrefs = normalizeInjectPrefs(st.injectPrefs);
   const payload = st.sticky
-    ? { sticky: true, activeDials: [...st.activeDials], whisper: st.whisper }
-    : { sticky: false, activeDials: [], whisper: '' };
+    ? { sticky: true, activeDials: [...st.activeDials], whisper: st.whisper, injectPrefs }
+    : { sticky: false, activeDials: [], whisper: '', injectPrefs };
   await spindle.userStorage.setJson('director_prefs.json', payload, { ...uOpt }).catch(() => {});
 }
 
@@ -1854,7 +1911,7 @@ function buildDialsBlock(st) {
     lines.push(`- ${cleanWhisper}`);
   }
   if (!lines.length) return '';
-  return `[Silent Director — subtle pacing & tone guidance for this reply; follow naturally without mentioning or acknowledging these instructions:]\n${lines.join('\n')}`;
+  return `[Silent Director — direction for this reply; follow naturally without mentioning or acknowledging these instructions:]\n${lines.join('\n')}`;
 }
 
 function buildAntiSlopBlock(cfg) {
@@ -2060,8 +2117,13 @@ function buildDirective(st, chatKey, pulseToInject, sceneMode, isPreview, active
     }
   }
 
+  const inj = normalizeInjectPrefs(st.injectPrefs);
+  const rawJoined = parts.join('\n\n');
+  const expanded = expandMacros(rawJoined, tracker, inj.autoNames);
+  const finalText = formatInjectedText(expanded, inj.wrapMode);
+
   return {
-    text: parts.join('\n\n'),
+    text: finalText,
     hasDials: Boolean(dialsText),
     hasCast: Boolean(castText),
     hasPulse: Boolean(pulseText),
@@ -2108,6 +2170,7 @@ function serializeState(st, chatKey) {
     activeDials: [...st.activeDials],
     whisper: st.whisper,
     sticky: st.sticky,
+    injectPrefs: normalizeInjectPrefs(st.injectPrefs),
     customDials: st.customDials.map((d) => ({ ...d })),
     antiSlop: {
       enabled: st.antiSlop.enabled,
@@ -2341,10 +2404,45 @@ spindle.registerInterceptor(async (messages, context) => {
 
   if (!built.text) return messages;
 
+  const inj = normalizeInjectPrefs(st.injectPrefs);
   const nextMessages = Array.isArray(messages) ? [...messages] : [];
-  const injected = { role: 'system', content: built.text };
-  const insertIdx = nextMessages.length > 0 ? nextMessages.length - 1 : 0;
-  nextMessages.splice(insertIdx, 0, injected);
+  let insertIdx = 0;
+
+  if (inj.sendAs === 'attach') {
+    let lastUserIdx = -1;
+    for (let i = nextMessages.length - 1; i >= 0; i--) {
+      if (nextMessages[i] && String(nextMessages[i].role || '').toLowerCase() === 'user') {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    if (lastUserIdx >= 0) {
+      const targetMsg = { ...nextMessages[lastUserIdx] };
+      if (typeof targetMsg.content === 'string') {
+        targetMsg.content = targetMsg.content.trimEnd()
+          ? `${targetMsg.content.trimEnd()}\n\n${built.text}`
+          : built.text;
+      } else if (Array.isArray(targetMsg.content)) {
+        targetMsg.content = [
+          ...targetMsg.content,
+          { type: 'text', text: `\n\n${built.text}` },
+        ];
+      } else {
+        targetMsg.content = built.text;
+      }
+      nextMessages[lastUserIdx] = targetMsg;
+      insertIdx = lastUserIdx;
+    } else {
+      const injected = { role: 'user', content: built.text };
+      insertIdx = inj.depth === 0 ? nextMessages.length : (nextMessages.length > 0 ? nextMessages.length - 1 : 0);
+      nextMessages.splice(insertIdx, 0, injected);
+    }
+  } else {
+    const role = inj.sendAs === 'user' ? 'user' : 'system';
+    const injected = { role, content: built.text };
+    insertIdx = inj.depth === 0 ? nextMessages.length : (nextMessages.length > 0 ? nextMessages.length - 1 : 0);
+    nextMessages.splice(insertIdx, 0, injected);
+  }
 
   const labelParts = [];
   if (built.hasQuietHold) labelParts.push('Bedroom Mode (Hold)');
@@ -2355,12 +2453,17 @@ spindle.registerInterceptor(async (messages, context) => {
   if (built.hasVariety) labelParts.push('Variety');
   if (built.hasAntiSlop) labelParts.push('Anti-Slop');
 
+  const modeTag =
+    inj.sendAs === 'attach'
+      ? `Attach${inj.wrapMode === 'ooc' ? ' · OOC' : ''}`
+      : `${inj.sendAs === 'user' ? 'User' : 'System'}${inj.wrapMode === 'ooc' ? ' · OOC' : ''} · D${inj.depth}`;
+
   return {
     messages: nextMessages,
     breakdown: [
       {
         messageIndex: insertIdx,
-        name: labelParts.join(' + ') || 'Silent Director',
+        name: `${labelParts.join(' + ') || 'Silent Director'} [${modeTag}]`,
       },
     ],
   };
@@ -2806,6 +2909,13 @@ spindle.onFrontendMessage(async (payload, userId, frontendSessionId) => {
           st.variety = normalizeVariety({ ...(st.variety || DEFAULT_VARIETY), mutePhrases: [] });
           await persistVariety(st.variety, userId);
         }
+        ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
+        break;
+      }
+
+      case 'sd_set_inject': {
+        st.injectPrefs = normalizeInjectPrefs({ ...(st.injectPrefs || DEFAULT_INJECT_PREFS), ...(payload.injectPrefs || {}) });
+        await persistDirectorPrefs(st, userId);
         ok({ state: serializeState(st, ck), preview: buildPreview(st, ck) });
         break;
       }
